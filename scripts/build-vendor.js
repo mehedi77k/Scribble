@@ -53,6 +53,11 @@ async function main() {
     path.join(vendor, "mathjax", "sre"),
     { recursive: true }
   );
+  await fs.cp(
+    path.join(modules, "mathjax", "input", "tex", "extensions"),
+    path.join(vendor, "mathjax", "input", "tex", "extensions"),
+    { recursive: true }
+  );
 
   const licenses = [
     ["pdfjs-dist", "LICENSE"],

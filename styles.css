@@ -54,7 +54,11 @@ button { cursor: pointer; color: inherit; }
 .toolbar-label { color: var(--text-muted); font-size: 9px; font-weight: 700; letter-spacing: .11em; }
 .geometry-btn { gap: 5px; height: 30px; padding: 0 8px; border-color: var(--border); background: var(--bg-elevated); font-size: 11px; }
 .geometry-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.tool-mobile-label { display: none; }
 .color-control, .size-control { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-elevated); }
+.geometry-setting { display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-elevated); color: var(--text-muted); font-size: 9px; white-space: nowrap; }
+.geometry-setting select { width: 35px; border: 0; outline: 0; background: transparent; color: var(--text-primary); font-size: 11px; }
+.geometry-setting input { margin: 0; accent-color: var(--accent); }
 .color-control input { width: 19px; height: 19px; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
 .color-control input::-webkit-color-swatch-wrapper { padding: 0; }
 .color-control input::-webkit-color-swatch { border: 1px solid var(--border-strong); border-radius: 4px; }
@@ -133,6 +137,9 @@ dialog::backdrop { background: rgba(0,0,0,.62); backdrop-filter: blur(3px); }
 .feature-dialog input, .feature-dialog select { width: 100%; min-height: 36px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; outline: 0; background: var(--bg-elevated); color: var(--text-primary); }
 .feature-dialog input:focus, .feature-dialog select:focus { border-color: var(--accent); }
 .field-label { color: var(--text-secondary); font-size: 11px; font-weight: 600; }
+.snap-option { display: flex; align-items: center; gap: 9px; color: var(--text-primary); }
+.snap-option input { width: 16px; min-height: 16px; margin: 0; accent-color: var(--accent); }
+.field-help { margin: 0; color: var(--text-muted); font-size: 11px; line-height: 1.5; }
 .formula-preview { display: grid; min-height: 55px; place-items: center; overflow: auto; padding: 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-elevated); }
 .formula-preview:empty { display: none; }
 .formula-preview svg { max-width: 100%; }
@@ -192,8 +199,11 @@ body.dark .page-preview { background: #e2e8f0; }
   .mobile-theme-btn { display: inline-flex; }
   .export-btn { width: 30px; padding: 0; }
   .geometry-toolbar { padding-inline: 8px; }
-  .geometry-btn span, .geometry-toolbar > .toolbar-label:first-child { display: none; }
+  .geometry-btn .tool-label, .geometry-toolbar > .toolbar-label:first-child { display: none; }
+  .geometry-btn .tool-mobile-label { display: inline; }
   .geometry-btn { width: 31px; padding: 0; font-size: 17px; }
+  .geometry-setting span { display: none; }
+  .geometry-setting { padding-inline: 4px; }
   .color-control, .size-control { gap: 5px; padding-inline: 5px; }
   .size-control input { width: 46px; }
   .sidebar { position: fixed; z-index: 5; top: 52px; bottom: 0; left: 0; width: min(290px, 85vw); box-shadow: 12px 0 40px rgba(43,48,74,.16); transform: translateX(-105%); transition: transform .2s; }

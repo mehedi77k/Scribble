@@ -4,6 +4,7 @@ const THEME_KEY = "scribble-theme";
 const LEGACY_THEME_KEY = "goat-note-theme";
 const GRID_KEY = "scribble-grid";
 const LEGACY_GRID_KEY = "goat-note-grid";
+const SNAPPING_KEY = "scribble-snapping-v1";
 const DEFAULT_INK = "#27334a";
 const SHORTCUT_COLORS = [DEFAULT_INK, "#2563eb", "#0f766e", "#7c3aed", "#db2777", "#ea580c", "#dc2626"];
 
@@ -25,9 +26,25 @@ function isValidElement(element) {
     return Array.isArray(element.points) && element.points.length > 0 &&
       element.points.every(point => point && Number.isFinite(point.x) && Number.isFinite(point.y));
   }
-  if (["line", "arrow", "rect", "ellipse"].includes(element.type)) {
+  if (["line", "arrow", "rect", "ellipse", "ruler", "circle"].includes(element.type)) {
     return Number.isFinite(element.x1) && Number.isFinite(element.y1) &&
       Number.isFinite(element.x2) && Number.isFinite(element.y2);
+  }
+  if (element.type === "polygon") {
+    return [element.x, element.y, element.radius, element.rotation].every(Number.isFinite) &&
+      element.radius > 0 && Number.isInteger(element.sides) && element.sides >= 3 && element.sides <= 16;
+  }
+  if (element.type === "angle") {
+    return [element.x, element.y, element.radius, element.angle].every(Number.isFinite) &&
+      element.radius > 0;
+  }
+  if (element.type === "dimension-length" || element.type === "dimension-radius") {
+    return [element.x1, element.y1, element.x2, element.y2].every(Number.isFinite) &&
+      Math.hypot(element.x2 - element.x1, element.y2 - element.y1) > 0;
+  }
+  if (element.type === "dimension-angle") {
+    return [element.x, element.y, element.ray1Angle, element.ray2Angle, element.radius].every(Number.isFinite) &&
+      element.radius > 0 && element.radius <= 10000;
   }
   if (element.type === "text") {
     return Number.isFinite(element.x) && Number.isFinite(element.y) && typeof element.text === "string";
@@ -103,9 +120,24 @@ let panX = 0;
 let panY = 0;
 let spacePressed = false;
 let selectedIndex = null;
+let selectedIndices = [];
+let snapOptions = { endpoints: true, intersections: true, centers: true, strokeEdges: true };
+try {
+  const savedSnapOptions = JSON.parse(localStorage.getItem(SNAPPING_KEY) || "null");
+  if (savedSnapOptions && typeof savedSnapOptions === "object") {
+    snapOptions = Object.fromEntries(Object.keys(snapOptions).map(key =>
+      [key, typeof savedSnapOptions[key] === "boolean" ? savedSnapOptions[key] : true]
+    ));
+  }
+} catch (error) {
+  console.warn("Could not load geometry snapping settings.", error);
+}
 let showGrid = (localStorage.getItem(GRID_KEY) || localStorage.getItem(LEGACY_GRID_KEY)) !== "false";
 let gesture = null;
 let draft = null;
+let laserTrails = [];
+let laserFadeTimer = null;
+let angleDimensionDraft = null;
 let undoStack = [];
 let redoStack = [];
 let saveTimer = null;
@@ -358,7 +390,8 @@ function renderNotes() {
 function setActiveNote(id) {
   syncPdfPage(activeNote());
   activeId = id;
-  selectedIndex = null;
+  angleDimensionDraft = null;
+  setSelectedIndices([]);
   const note = activeNote();
   el.title.value = note.title;
   el.mode.textContent = `${note.mode === "a4" ? "A4 page" : "Infinite"} ⌄`;
@@ -408,7 +441,7 @@ function undo() {
   const note = activeNote();
   redoStack.push(JSON.stringify(note.elements));
   note.elements = JSON.parse(undoStack.pop());
-  selectedIndex = null;
+  setSelectedIndices([]);
   note.updatedAt = Date.now();
   updateHistoryButtons();
   scheduleSave();
@@ -421,7 +454,7 @@ function redo() {
   const note = activeNote();
   undoStack.push(JSON.stringify(note.elements));
   note.elements = JSON.parse(redoStack.pop());
-  selectedIndex = null;
+  setSelectedIndices([]);
   note.updatedAt = Date.now();
   updateHistoryButtons();
   scheduleSave();
@@ -483,11 +516,73 @@ function renderCanvas() {
   }
   note.elements.forEach(element => drawElement(element));
   if (draft) drawElement(draft);
+  if (angleDimensionDraft) drawAngleDimensionPreview(ctx);
+  drawLaserTrails();
   drawSelection(note);
+  if (gesture?.type === "box-select" || gesture?.type === "lasso") {
+    ctx.save();
+    ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue("--accent").trim();
+    ctx.fillStyle = getComputedStyle(document.body).getPropertyValue("--accent-dim").trim();
+    ctx.lineWidth = 1 / zoom;
+    ctx.setLineDash([5 / zoom, 4 / zoom]);
+    if (gesture.type === "box-select") {
+      const x = Math.min(gesture.start.x, gesture.current.x);
+      const y = Math.min(gesture.start.y, gesture.current.y);
+      const width = Math.abs(gesture.current.x - gesture.start.x);
+      const height = Math.abs(gesture.current.y - gesture.start.y);
+      ctx.fillRect(x, y, width, height);
+      ctx.strokeRect(x, y, width, height);
+    } else if (gesture.points.length) {
+      ctx.beginPath();
+      ctx.moveTo(gesture.points[0].x, gesture.points[0].y);
+      gesture.points.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
+      if (gesture.points.length > 2) {
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   ctx.restore();
   el.hint.classList.toggle("hidden", note.elements.length > 0);
   el.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
   updatePdfControls(note);
+}
+
+function drawLaserTrails() {
+  const now = Date.now();
+  laserTrails = laserTrails.filter(trail => !trail.expiresAt || trail.expiresAt > now);
+  laserTrails.forEach(trail => {
+    const opacity = trail.expiresAt ? Math.min(1, (trail.expiresAt - now) / 850) : 1;
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    ctx.strokeStyle = "#ef3340";
+    ctx.fillStyle = "#ef3340";
+    ctx.lineWidth = Math.max(2, strokeSize);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    if (trail.points.length === 1) {
+      ctx.beginPath();
+      ctx.arc(trail.points[0].x, trail.points[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(trail.points[0].x, trail.points[0].y);
+      trail.points.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
+      ctx.stroke();
+    }
+    ctx.restore();
+  });
+}
+
+function scheduleLaserFade() {
+  if (laserFadeTimer) clearTimeout(laserFadeTimer);
+  laserFadeTimer = setTimeout(() => {
+    laserFadeTimer = null;
+    renderCanvas();
+    if (laserTrails.length) scheduleLaserFade();
+  }, 30);
 }
 
 function getSceneOffset(width, height, mode) {
@@ -527,7 +622,7 @@ function drawElement(element, target = ctx) {
     }
     if (element.points.length === 1) target.lineTo(element.points[0].x + .1, element.points[0].y + .1);
     target.stroke();
-  } else if (element.type === "line" || element.type === "arrow") {
+  } else if (element.type === "line" || element.type === "arrow" || element.type === "ruler") {
     target.beginPath();
     target.moveTo(element.x1, element.y1);
     target.lineTo(element.x2, element.y2);
@@ -542,6 +637,49 @@ function drawElement(element, target = ctx) {
       target.lineTo(element.x2 - head * Math.cos(angle + .45), element.y2 - head * Math.sin(angle + .45));
       target.stroke();
     }
+    if (element.type === "ruler") drawRuler(element, target);
+  } else if (element.type === "circle") {
+    const radius = Math.hypot(element.x2 - element.x1, element.y2 - element.y1);
+    target.beginPath();
+    target.arc(element.x1, element.y1, radius, 0, Math.PI * 2);
+    target.stroke();
+    target.beginPath();
+    target.arc(element.x1, element.y1, Math.max(2, element.width), 0, Math.PI * 2);
+    target.fill();
+  } else if (element.type === "polygon") {
+    const vertices = getPolygonVertices(element);
+    target.beginPath();
+    target.moveTo(vertices[0].x, vertices[0].y);
+    vertices.slice(1).forEach(point => target.lineTo(point.x, point.y));
+    target.closePath();
+    target.stroke();
+  } else if (element.type === "dimension-length" || element.type === "dimension-radius") {
+    drawDimensionLine(element, target);
+  } else if (element.type === "dimension-angle") {
+    drawDimensionAngle(element, target);
+  } else if (element.type === "angle") {
+    const arcRadius = Math.min(element.radius * .45, 70);
+    target.beginPath();
+    target.moveTo(element.x, element.y);
+    target.lineTo(element.x + element.radius, element.y);
+    target.moveTo(element.x, element.y);
+    target.lineTo(
+      element.x + element.radius * Math.cos(element.angle),
+      element.y + element.radius * Math.sin(element.angle)
+    );
+    target.stroke();
+    target.beginPath();
+    target.arc(element.x, element.y, arcRadius, 0, element.angle, element.angle < 0);
+    target.stroke();
+    const labelAngle = element.angle / 2;
+    target.font = "12px system-ui, sans-serif";
+    target.textAlign = "center";
+    target.textBaseline = "middle";
+    target.fillText(
+      `${Math.round(Math.abs(element.angle) * 180 / Math.PI)}°`,
+      element.x + Math.cos(labelAngle) * (arcRadius + 16),
+      element.y + Math.sin(labelAngle) * (arcRadius + 16)
+    );
   } else if (element.type === "rect") {
     target.strokeRect(element.x1, element.y1, element.x2 - element.x1, element.y2 - element.y1);
   } else if (element.type === "ellipse") {
@@ -574,6 +712,139 @@ function drawElement(element, target = ctx) {
     drawGraph(element, target);
   }
   target.restore();
+}
+
+function drawDimensionLine(element, target) {
+  const dx = element.x2 - element.x1;
+  const dy = element.y2 - element.y1;
+  const length = Math.hypot(dx, dy);
+  if (length < 1) return;
+  const nx = -dy / length;
+  const ny = dx / length;
+  const offset = element.type === "dimension-length" ? 24 : 0;
+  const start = { x: element.x1 + nx * offset, y: element.y1 + ny * offset };
+  const end = { x: element.x2 + nx * offset, y: element.y2 + ny * offset };
+  target.beginPath();
+  target.moveTo(element.x1, element.y1);
+  target.lineTo(start.x, start.y);
+  target.moveTo(element.x2, element.y2);
+  target.lineTo(end.x, end.y);
+  target.moveTo(start.x, start.y);
+  target.lineTo(end.x, end.y);
+  target.stroke();
+  const angle = Math.atan2(end.y - start.y, end.x - start.x);
+  const head = Math.max(7, element.width * 2);
+  for (const [tip, direction] of [[start, angle], [end, angle + Math.PI]]) {
+    target.beginPath();
+    target.moveTo(tip.x, tip.y);
+    target.lineTo(tip.x + head * Math.cos(direction - .45), tip.y + head * Math.sin(direction - .45));
+    target.moveTo(tip.x, tip.y);
+    target.lineTo(tip.x + head * Math.cos(direction + .45), tip.y + head * Math.sin(direction + .45));
+    target.stroke();
+  }
+  const label = `${element.type === "dimension-radius" ? "R " : ""}${(length / 20).toFixed(1)} units`;
+  target.font = "12px system-ui, sans-serif";
+  target.textAlign = "center";
+  target.textBaseline = "bottom";
+  target.fillText(label, (start.x + end.x) / 2 + nx * 8, (start.y + end.y) / 2 + ny * 8);
+}
+
+function drawDimensionAngle(element, target) {
+  const { x, y, radius, ray1Angle, ray2Angle } = element;
+  const ray1 = { x: x + radius * Math.cos(ray1Angle), y: y + radius * Math.sin(ray1Angle) };
+  const ray2 = { x: x + radius * Math.cos(ray2Angle), y: y + radius * Math.sin(ray2Angle) };
+  let sweep = (ray2Angle - ray1Angle + Math.PI * 2) % (Math.PI * 2);
+  target.beginPath();
+  target.moveTo(x, y);
+  target.lineTo(ray1.x, ray1.y);
+  target.moveTo(x, y);
+  target.lineTo(ray2.x, ray2.y);
+  target.stroke();
+  target.beginPath();
+  target.arc(x, y, radius * .55, ray1Angle, ray2Angle, false);
+  target.stroke();
+  const middle = ray1Angle + sweep / 2;
+  target.font = "12px system-ui, sans-serif";
+  target.textAlign = "center";
+  target.textBaseline = "middle";
+  target.fillText(
+    `${Math.round(sweep * 180 / Math.PI)}°`,
+    x + Math.cos(middle) * (radius * .55 + 15),
+    y + Math.sin(middle) * (radius * .55 + 15)
+  );
+}
+
+function drawAngleDimensionPreview(target) {
+  const { vertex, ray1, preview } = angleDimensionDraft;
+  if (!preview) return;
+  target.save();
+  target.strokeStyle = ink;
+  target.fillStyle = ink;
+  target.setLineDash([5 / zoom, 4 / zoom]);
+  if (ray1) {
+    const firstAngle = Math.atan2(ray1.y - vertex.y, ray1.x - vertex.x);
+    const secondAngle = Math.atan2(preview.y - vertex.y, preview.x - vertex.x);
+    const radius = Math.max(12, Math.min(
+      Math.hypot(ray1.x - vertex.x, ray1.y - vertex.y),
+      Math.hypot(preview.x - vertex.x, preview.y - vertex.y),
+      80
+    ));
+    drawDimensionAngle({
+      x: vertex.x,
+      y: vertex.y,
+      ray1Angle: firstAngle,
+      ray2Angle: secondAngle,
+      radius
+    }, target);
+  } else {
+    target.beginPath();
+    target.moveTo(vertex.x, vertex.y);
+    target.lineTo(preview.x, preview.y);
+    target.stroke();
+  }
+  target.restore();
+}
+
+function drawRuler(element, target) {
+  const dx = element.x2 - element.x1;
+  const dy = element.y2 - element.y1;
+  const length = Math.hypot(dx, dy);
+  if (length < 1) return;
+  const nx = -dy / length;
+  const ny = dx / length;
+  const interval = 20;
+  const tickCount = Math.ceil(length / interval);
+  target.save();
+  target.font = "10px system-ui, sans-serif";
+  target.fillStyle = element.color || DEFAULT_INK;
+  target.textAlign = "center";
+  target.textBaseline = "bottom";
+  for (let index = 0; index <= tickCount; index++) {
+    const distance = Math.min(index * interval, length);
+    const t = Math.min(1, distance / length);
+    const x = element.x1 + dx * t;
+    const y = element.y1 + dy * t;
+    const partialEndTick = index === tickCount && distance < index * interval;
+    const major = index % 5 === 0 && !partialEndTick;
+    const tick = major ? 12 : 6;
+    target.beginPath();
+    target.moveTo(x - nx * tick / 2, y - ny * tick / 2);
+    target.lineTo(x + nx * tick / 2, y + ny * tick / 2);
+    target.stroke();
+    if (major) target.fillText(String(index), x + nx * 17, y + ny * 17);
+  }
+  target.fillText(`${(length / interval).toFixed(1)} units`, (element.x1 + element.x2) / 2 + nx * 28, (element.y1 + element.y2) / 2 + ny * 28);
+  target.restore();
+}
+
+function getPolygonVertices(element) {
+  return Array.from({ length: element.sides }, (_, index) => {
+    const angle = element.rotation + Math.PI * 2 * index / element.sides;
+    return {
+      x: element.x + Math.cos(angle) * element.radius,
+      y: element.y + Math.sin(angle) * element.radius
+    };
+  });
 }
 
 function drawGraph(element, target) {
@@ -661,6 +932,44 @@ function getElementBounds(element) {
   if (["image", "formula", "graph"].includes(element.type)) {
     return { x: element.x, y: element.y, width: element.width, height: element.height };
   }
+  if (element.type === "polygon") {
+    return {
+      x: element.x - element.radius,
+      y: element.y - element.radius,
+      width: element.radius * 2,
+      height: element.radius * 2
+    };
+  }
+  if (element.type === "angle") {
+    const extent = Math.max(element.radius, Math.min(element.radius * .45, 70) + 22);
+    return { x: element.x - extent, y: element.y - extent, width: extent * 2, height: extent * 2 };
+  }
+  if (element.type === "dimension-angle") {
+    const extent = Math.max(element.radius, element.radius * .55 + 24);
+    return { x: element.x - extent, y: element.y - extent, width: extent * 2, height: extent * 2 };
+  }
+  if (element.type === "dimension-length" || element.type === "dimension-radius") {
+    const padding = element.type === "dimension-length" ? 40 : 20;
+    return {
+      x: Math.min(element.x1, element.x2) - padding,
+      y: Math.min(element.y1, element.y2) - padding,
+      width: Math.abs(element.x2 - element.x1) + padding * 2,
+      height: Math.abs(element.y2 - element.y1) + padding * 2
+    };
+  }
+  if (element.type === "circle") {
+    const radius = Math.hypot(element.x2 - element.x1, element.y2 - element.y1);
+    return { x: element.x1 - radius, y: element.y1 - radius, width: radius * 2, height: radius * 2 };
+  }
+  if (element.type === "ruler") {
+    const padding = 30;
+    return {
+      x: Math.min(element.x1, element.x2) - padding,
+      y: Math.min(element.y1, element.y2) - padding,
+      width: Math.abs(element.x2 - element.x1) + padding * 2,
+      height: Math.abs(element.y2 - element.y1) + padding * 2
+    };
+  }
   return {
     x: Math.min(element.x1, element.x2),
     y: Math.min(element.y1, element.y2),
@@ -670,20 +979,95 @@ function getElementBounds(element) {
 }
 
 function drawSelection(note) {
-  if (selectedIndex === null || !note.elements[selectedIndex]) return;
-  const bounds = getElementBounds(note.elements[selectedIndex]);
+  const indexes = selectedIndices.length ? selectedIndices : selectedIndex === null ? [] : [selectedIndex];
+  const elements = indexes.map(index => note.elements[index]).filter(Boolean);
+  if (!elements.length) return;
+  const boxes = elements.map(getElementBounds);
+  const bounds = {
+    x: Math.min(...boxes.map(box => box.x)),
+    y: Math.min(...boxes.map(box => box.y)),
+    width: Math.max(...boxes.map(box => box.x + box.width)) - Math.min(...boxes.map(box => box.x)),
+    height: Math.max(...boxes.map(box => box.y + box.height)) - Math.min(...boxes.map(box => box.y))
+  };
   const padding = 6 / zoom;
   ctx.save();
   ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue("--accent").trim();
   ctx.lineWidth = 1 / zoom;
   ctx.setLineDash([4 / zoom, 3 / zoom]);
   ctx.strokeRect(bounds.x - padding, bounds.y - padding, bounds.width + padding * 2, bounds.height + padding * 2);
-  if (note.elements[selectedIndex].type === "image") {
+  if (indexes.length === 1 && note.elements[indexes[0]].type === "image") {
     ctx.setLineDash([]);
     ctx.fillStyle = getComputedStyle(document.body).getPropertyValue("--accent").trim();
     ctx.fillRect(bounds.x + bounds.width - 4 / zoom, bounds.y + bounds.height - 4 / zoom, 8 / zoom, 8 / zoom);
   }
+  if (indexes.length === 1 && tool === "node-edit") {
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue("--accent").trim();
+    ctx.lineWidth = 1.5 / zoom;
+    getEditableNodes(note.elements[indexes[0]]).forEach(node => {
+      ctx.beginPath();
+      ctx.arc(node.point.x, node.point.y, 5 / zoom, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
+  }
   ctx.restore();
+}
+
+function setSelectedIndices(indexes) {
+  selectedIndices = [...new Set(indexes)].filter(index =>
+    Number.isInteger(index) && index >= 0 && index < activeNote().elements.length
+  ).sort((a, b) => a - b);
+  selectedIndex = selectedIndices.length ? selectedIndices[selectedIndices.length - 1] : null;
+}
+
+function pointInPolygon(point, polygon) {
+  let inside = false;
+  for (let index = 0, previous = polygon.length - 1; index < polygon.length; previous = index++) {
+    const a = polygon[index];
+    const b = polygon[previous];
+    if ((a.y > point.y) !== (b.y > point.y) &&
+        point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+function selectElementsInMarquee(gesture) {
+  const elements = activeNote().elements;
+  if (gesture.type === "lasso") {
+    if (gesture.points.length < 3) {
+      setSelectedIndices([]);
+      return;
+    }
+    setSelectedIndices(elements.flatMap((element, index) => {
+      const bounds = getElementBounds(element);
+      const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+      const corners = [
+        { x: bounds.x, y: bounds.y },
+        { x: bounds.x + bounds.width, y: bounds.y },
+        { x: bounds.x + bounds.width, y: bounds.y + bounds.height },
+        { x: bounds.x, y: bounds.y + bounds.height }
+      ];
+      const lassoCrossesBounds = gesture.points.some(point =>
+        point.x >= bounds.x && point.x <= bounds.x + bounds.width &&
+        point.y >= bounds.y && point.y <= bounds.y + bounds.height);
+      return pointInPolygon(center, gesture.points) ||
+        corners.some(corner => pointInPolygon(corner, gesture.points)) || lassoCrossesBounds ? [index] : [];
+    }));
+    return;
+  }
+  const bounds = {
+    x: Math.min(gesture.start.x, gesture.current.x),
+    y: Math.min(gesture.start.y, gesture.current.y),
+    width: Math.abs(gesture.current.x - gesture.start.x),
+    height: Math.abs(gesture.current.y - gesture.start.y)
+  };
+  setSelectedIndices(elements.flatMap((element, index) => {
+    const candidate = getElementBounds(element);
+    return candidate.x <= bounds.x + bounds.width && candidate.x + candidate.width >= bounds.x &&
+      candidate.y <= bounds.y + bounds.height && candidate.y + candidate.height >= bounds.y ? [index] : [];
+  }));
 }
 
 function distanceToSegment(point, start, end) {
@@ -700,8 +1084,69 @@ function elementContainsPoint(element, point, tolerance) {
     if (element.points.length === 1) return Math.hypot(element.points[0].x - point.x, element.points[0].y - point.y) <= tolerance;
     return element.points.some((start, index) => index > 0 && distanceToSegment(point, element.points[index - 1], start) <= tolerance);
   }
-  if (element.type === "line" || element.type === "arrow") {
+  if (element.type === "line" || element.type === "arrow" || element.type === "ruler") {
     return distanceToSegment(point, { x: element.x1, y: element.y1 }, { x: element.x2, y: element.y2 }) <= tolerance;
+  }
+  if (element.type === "circle") {
+    const radius = Math.hypot(element.x2 - element.x1, element.y2 - element.y1);
+    return Math.abs(Math.hypot(point.x - element.x1, point.y - element.y1) - radius) <= tolerance;
+  }
+  if (element.type === "polygon") {
+    const vertices = getPolygonVertices(element);
+    return vertices.some((start, index) =>
+      distanceToSegment(point, start, vertices[(index + 1) % vertices.length]) <= tolerance);
+  }
+  if (element.type === "angle") {
+    const start = { x: element.x, y: element.y };
+    const end = {
+      x: element.x + element.radius * Math.cos(element.angle),
+      y: element.y + element.radius * Math.sin(element.angle)
+    };
+    const arcRadius = Math.min(element.radius * .45, 70);
+    const pointerAngle = Math.atan2(point.y - element.y, point.x - element.x);
+    const clampedAngle = Math.max(Math.min(0, element.angle), Math.min(Math.max(0, element.angle), pointerAngle));
+    const arcDistance = Math.hypot(
+      point.x - (element.x + Math.cos(clampedAngle) * arcRadius),
+      point.y - (element.y + Math.sin(clampedAngle) * arcRadius)
+    );
+    return distanceToSegment(point, start, { x: element.x + element.radius, y: element.y }) <= tolerance ||
+      distanceToSegment(point, start, end) <= tolerance ||
+      arcDistance <= tolerance;
+  }
+  if (element.type === "dimension-length" || element.type === "dimension-radius") {
+    const dx = element.x2 - element.x1;
+    const dy = element.y2 - element.y1;
+    const length = Math.hypot(dx, dy) || 1;
+    const offset = element.type === "dimension-length" ? 24 : 0;
+    const nx = -dy / length;
+    const ny = dx / length;
+    return distanceToSegment(point,
+      { x: element.x1 + nx * offset, y: element.y1 + ny * offset },
+      { x: element.x2 + nx * offset, y: element.y2 + ny * offset }) <= tolerance ||
+      distanceToSegment(point, { x: element.x1, y: element.y1 }, { x: element.x1 + nx * offset, y: element.y1 + ny * offset }) <= tolerance ||
+      distanceToSegment(point, { x: element.x2, y: element.y2 }, { x: element.x2 + nx * offset, y: element.y2 + ny * offset }) <= tolerance;
+  }
+  if (element.type === "dimension-angle") {
+    const start = element.ray1Angle;
+    const sweep = (element.ray2Angle - start + Math.PI * 2) % (Math.PI * 2);
+    const pointerAngle = Math.atan2(point.y - element.y, point.x - element.x);
+    const relative = (pointerAngle - start + Math.PI * 2) % (Math.PI * 2);
+    const distanceToStart = Math.min(relative, Math.PI * 2 - relative);
+    const endDistance = Math.abs(relative - sweep);
+    const distanceToEnd = Math.min(endDistance, Math.PI * 2 - endDistance);
+    const nearestAngle = relative <= sweep
+      ? pointerAngle
+      : distanceToStart <= distanceToEnd ? element.ray1Angle : element.ray2Angle;
+    const arcRadius = element.radius * .55;
+    const arcDistance = Math.hypot(
+      point.x - (element.x + Math.cos(nearestAngle) * arcRadius),
+      point.y - (element.y + Math.sin(nearestAngle) * arcRadius)
+    );
+    const ray1 = { x: element.x + Math.cos(element.ray1Angle) * element.radius, y: element.y + Math.sin(element.ray1Angle) * element.radius };
+    const ray2 = { x: element.x + Math.cos(element.ray2Angle) * element.radius, y: element.y + Math.sin(element.ray2Angle) * element.radius };
+    return distanceToSegment(point, { x: element.x, y: element.y }, ray1) <= tolerance ||
+      distanceToSegment(point, { x: element.x, y: element.y }, ray2) <= tolerance ||
+      arcDistance <= tolerance;
   }
   const bounds = getElementBounds(element);
   if (["text", "rect", "image", "formula", "graph"].includes(element.type)) {
@@ -746,12 +1191,161 @@ function moveElement(element, dx, dy) {
   } else if (["image", "formula", "graph"].includes(element.type)) {
     element.x += dx;
     element.y += dy;
+  } else if (element.type === "polygon" || element.type === "angle" || element.type === "dimension-angle") {
+    element.x += dx;
+    element.y += dy;
   } else {
     element.x1 += dx;
     element.y1 += dy;
     element.x2 += dx;
     element.y2 += dy;
   }
+}
+
+function getEditableNodes(element) {
+  if (element.type === "stroke") {
+    return element.points.map((point, index) => ({ id: `point-${index}`, point }));
+  }
+  if (["line", "arrow", "ruler", "rect", "ellipse", "dimension-length", "dimension-radius"].includes(element.type)) {
+    return [
+      { id: "start", point: { x: element.x1, y: element.y1 } },
+      { id: "end", point: { x: element.x2, y: element.y2 } }
+    ];
+  }
+  if (element.type === "circle") {
+    return [
+      { id: "center", point: { x: element.x1, y: element.y1 } },
+      { id: "radius", point: { x: element.x2, y: element.y2 } }
+    ];
+  }
+  if (element.type === "polygon") {
+    return getPolygonVertices(element).map((point, index) => ({ id: `vertex-${index}`, point }));
+  }
+  if (element.type === "angle") {
+    return [
+      { id: "vertex", point: { x: element.x, y: element.y } },
+      { id: "ray", point: { x: element.x + Math.cos(element.angle) * element.radius, y: element.y + Math.sin(element.angle) * element.radius } }
+    ];
+  }
+  if (element.type === "dimension-angle") {
+    return [
+      { id: "vertex", point: { x: element.x, y: element.y } },
+      { id: "ray1", point: { x: element.x + Math.cos(element.ray1Angle) * element.radius, y: element.y + Math.sin(element.ray1Angle) * element.radius } },
+      { id: "ray2", point: { x: element.x + Math.cos(element.ray2Angle) * element.radius, y: element.y + Math.sin(element.ray2Angle) * element.radius } }
+    ];
+  }
+  return [];
+}
+
+function findEditableNodeAt(point) {
+  let nearest = null;
+  activeNote().elements.forEach((element, index) => {
+    getEditableNodes(element).forEach(node => {
+      const distance = Math.hypot(point.x - node.point.x, point.y - node.point.y);
+      if (distance <= 12 / zoom && (!nearest || distance < nearest.distance)) {
+        nearest = { index, id: node.id, distance };
+      }
+    });
+  });
+  return nearest;
+}
+
+function moveEditableNode(element, nodeId, point) {
+  if (element.type === "stroke") {
+    const index = Number(nodeId.slice("point-".length));
+    element.points[index] = { x: point.x, y: point.y };
+  } else if (element.type === "circle" && nodeId === "center") {
+    moveElement(element, point.x - element.x1, point.y - element.y1);
+  } else if (element.type === "circle" && nodeId === "radius") {
+    element.x2 = point.x;
+    element.y2 = point.y;
+  } else if (element.type === "polygon" && nodeId.startsWith("vertex-")) {
+    element.radius = Math.max(1, Math.hypot(point.x - element.x, point.y - element.y));
+    element.rotation = Math.atan2(point.y - element.y, point.x - element.x);
+  } else if (element.type === "angle" && nodeId === "vertex") {
+    element.x = point.x;
+    element.y = point.y;
+  } else if (element.type === "angle" && nodeId === "ray") {
+    element.radius = Math.max(1, Math.hypot(point.x - element.x, point.y - element.y));
+    element.angle = Math.atan2(point.y - element.y, point.x - element.x);
+  } else if (element.type === "dimension-angle" && nodeId === "vertex") {
+    element.x = point.x;
+    element.y = point.y;
+  } else if (element.type === "dimension-angle" && (nodeId === "ray1" || nodeId === "ray2")) {
+    const angle = Math.atan2(point.y - element.y, point.x - element.x);
+    if (nodeId === "ray1") element.ray1Angle = angle;
+    else element.ray2Angle = angle;
+  } else if (nodeId === "start") {
+    element.x1 = point.x;
+    element.y1 = point.y;
+  } else if (nodeId === "end") {
+    element.x2 = point.x;
+    element.y2 = point.y;
+  }
+}
+
+function trimLineAt(point) {
+  const elements = activeNote().elements;
+  let target = null;
+  elements.forEach((element, index) => {
+    if (!["line", "arrow", "ruler"].includes(element.type)) return;
+    const distance = distanceToSegment(point, { x: element.x1, y: element.y1 }, { x: element.x2, y: element.y2 });
+    if (distance <= 12 / zoom && (!target || distance < target.distance)) target = { element, index, distance };
+  });
+  if (!target) return false;
+  const { element, index } = target;
+  const segments = elements.flatMap((candidate, owner) =>
+    owner === index ? [] : getSnapSegments(candidate, owner));
+  const intersections = segments
+    .map(segment => intersectSegments({
+      start: { x: element.x1, y: element.y1 },
+      end: { x: element.x2, y: element.y2 }
+    }, segment))
+    .filter(Boolean)
+    .map(intersection => ({ point: intersection, ratio: 0 }));
+  const dx = element.x2 - element.x1;
+  const dy = element.y2 - element.y1;
+  const lengthSquared = dx * dx + dy * dy;
+  intersections.forEach(item => {
+    item.ratio = lengthSquared
+      ? ((item.point.x - element.x1) * dx + (item.point.y - element.y1) * dy) / lengthSquared
+      : 0;
+  });
+  const unique = intersections
+    .filter(item => item.ratio > .01 && item.ratio < .99)
+    .sort((a, b) => a.ratio - b.ratio)
+    .filter((item, current, all) => current === 0 || Math.abs(item.ratio - all[current - 1].ratio) > .01);
+  if (!unique.length) return false;
+  const pointerRatio = lengthSquared
+    ? ((point.x - element.x1) * dx + (point.y - element.y1) * dy) / lengthSquared
+    : 0;
+  if (unique.some(item => Math.abs(item.ratio - pointerRatio) <= .015)) return false;
+  let left = unique.filter(item => item.ratio <= pointerRatio).pop();
+  let right = unique.find(item => item.ratio >= pointerRatio);
+  if (!left && !right) return false;
+  if (!left) {
+    left = { point: { x: element.x1, y: element.y1 }, ratio: 0 };
+  }
+  if (!right) {
+    right = { point: { x: element.x2, y: element.y2 }, ratio: 1 };
+  }
+  pushUndo();
+  const replacements = [];
+  if (left.ratio > .01) replacements.push({ ...element, x2: left.point.x, y2: left.point.y });
+  if (right.ratio < .99) replacements.push({ ...element, x1: right.point.x, y1: right.point.y });
+  elements.splice(index, 1, ...replacements);
+  setSelectedIndices([]);
+  return true;
+}
+
+function deleteSelectedElements() {
+  if (!selectedIndices.length) return;
+  const deleted = new Set(selectedIndices);
+  pushUndo();
+  activeNote().elements = activeNote().elements.filter((_, index) => !deleted.has(index));
+  setSelectedIndices([]);
+  updateNote();
+  renderCanvas();
 }
 
 function updateNote() {
@@ -772,15 +1366,193 @@ function getToolLabel() {
     text: "Text · click the canvas to add a text note",
     line: "Line · drag to draw a line",
     arrow: "Arrow · drag to draw an arrow",
+    triangle: "Triangle · drag from center to set its orientation",
+    ruler: "Ruler · drag a measured straight edge (20 canvas units per mark)",
+    circle: "Compass · drag from the center to set a circle radius",
+    angle: "Protractor · drag from a vertex to measure an angle from the right-hand axis",
+    polygon: "Polygon · drag from the center to set its radius",
+    "dimension-length": "Length dimension · drag between two points",
+    "dimension-radius": "Radius dimension · drag from a center toward its edge",
+    "dimension-angle": "Angle dimension · click the vertex, then its two rays",
+    "node-edit": "Node edit · drag an endpoint or vertex",
+    trim: "Quick trim · click or drag across a line segment between intersections",
+    laser: "Laser pointer · draw temporary marks that fade automatically",
     rect: "Rectangle · drag to draw a rectangle",
     ellipse: "Ellipse · drag to draw an ellipse"
   };
   return labels[tool];
 }
 
+function snappedAngle(angle) {
+  const increment = Math.PI / 12;
+  return Math.round(angle / increment) * increment;
+}
+
+function snapEndpoint(start, end, force = false) {
+  if (!force && !document.querySelector("#snapAngles").checked) return end;
+  const distance = Math.hypot(end.x - start.x, end.y - start.y);
+  const angle = snappedAngle(Math.atan2(end.y - start.y, end.x - start.x));
+  return { x: start.x + Math.cos(angle) * distance, y: start.y + Math.sin(angle) * distance };
+}
+
+function closestPointOnSegment(point, start, end) {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const denominator = dx * dx + dy * dy;
+  const ratio = denominator ? Math.max(0, Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / denominator)) : 0;
+  return { x: start.x + dx * ratio, y: start.y + dy * ratio };
+}
+
+function getSnapSegments(element, owner) {
+  const segments = [];
+  const addLoop = points => points.forEach((point, index) => {
+    const next = points[(index + 1) % points.length];
+    if (points.length > 1) segments.push({ start: point, end: next, owner });
+  });
+  if (element.type === "stroke") {
+    for (let index = 1; index < element.points.length; index++) {
+      segments.push({ start: element.points[index - 1], end: element.points[index], owner });
+    }
+  } else if (["line", "arrow", "ruler"].includes(element.type)) {
+    segments.push({ start: { x: element.x1, y: element.y1 }, end: { x: element.x2, y: element.y2 }, owner });
+  } else if (element.type === "rect") {
+    const left = Math.min(element.x1, element.x2);
+    const right = Math.max(element.x1, element.x2);
+    const top = Math.min(element.y1, element.y2);
+    const bottom = Math.max(element.y1, element.y2);
+    addLoop([{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }]);
+  } else if (element.type === "polygon") {
+    addLoop(getPolygonVertices(element));
+  } else if (element.type === "circle" || element.type === "ellipse") {
+    const bounds = element.type === "circle"
+      ? getElementBounds(element)
+      : getElementBounds(element);
+    const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+    const rx = bounds.width / 2;
+    const ry = bounds.height / 2;
+    const points = Array.from({ length: 32 }, (_, index) => {
+      const angle = Math.PI * 2 * index / 32;
+      return { x: center.x + Math.cos(angle) * rx, y: center.y + Math.sin(angle) * ry };
+    });
+    addLoop(points);
+  } else if (element.type === "angle") {
+    const vertex = { x: element.x, y: element.y };
+    segments.push(
+      { start: vertex, end: { x: element.x + element.radius, y: element.y }, owner },
+      {
+        start: vertex,
+        end: {
+          x: element.x + element.radius * Math.cos(element.angle),
+          y: element.y + element.radius * Math.sin(element.angle)
+        },
+        owner
+      }
+    );
+  } else if (element.type === "dimension-length" || element.type === "dimension-radius") {
+    segments.push({ start: { x: element.x1, y: element.y1 }, end: { x: element.x2, y: element.y2 }, owner });
+  } else if (element.type === "dimension-angle") {
+    segments.push(
+      { start: { x: element.x, y: element.y }, end: { x: element.x + Math.cos(element.ray1Angle) * element.radius, y: element.y + Math.sin(element.ray1Angle) * element.radius }, owner },
+      { start: { x: element.x, y: element.y }, end: { x: element.x + Math.cos(element.ray2Angle) * element.radius, y: element.y + Math.sin(element.ray2Angle) * element.radius }, owner }
+    );
+  }
+  return segments;
+}
+
+function intersectSegments(first, second) {
+  const x1 = first.start.x;
+  const y1 = first.start.y;
+  const x2 = first.end.x;
+  const y2 = first.end.y;
+  const x3 = second.start.x;
+  const y3 = second.start.y;
+  const x4 = second.end.x;
+  const y4 = second.end.y;
+  const denominator = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+  if (Math.abs(denominator) < 1e-8) return null;
+  const firstCross = x1 * y2 - y1 * x2;
+  const secondCross = x3 * y4 - y3 * x4;
+  const point = {
+    x: (firstCross * (x3 - x4) - (x1 - x2) * secondCross) / denominator,
+    y: (firstCross * (y3 - y4) - (y1 - y2) * secondCross) / denominator
+  };
+  const within = (value, a, b) => value >= Math.min(a, b) - 1e-6 && value <= Math.max(a, b) + 1e-6;
+  return within(point.x, x1, x2) && within(point.y, y1, y2) &&
+    within(point.x, x3, x4) && within(point.y, y3, y4) ? point : null;
+}
+
+function getSnappedPoint(point) {
+  const candidates = [];
+  const segments = [];
+  const addCandidate = candidate => candidates.push(candidate);
+  activeNote().elements.forEach((element, index) => {
+    if (snapOptions.endpoints) {
+      if (element.type === "stroke" && element.points.length) {
+        addCandidate(element.points[0]);
+        addCandidate(element.points[element.points.length - 1]);
+      } else if (["line", "arrow", "ruler", "circle", "dimension-length", "dimension-radius"].includes(element.type)) {
+        addCandidate({ x: element.x1, y: element.y1 });
+        addCandidate({ x: element.x2, y: element.y2 });
+      } else if (element.type === "rect") {
+        const bounds = getElementBounds(element);
+        addCandidate({ x: bounds.x, y: bounds.y });
+        addCandidate({ x: bounds.x + bounds.width, y: bounds.y });
+        addCandidate({ x: bounds.x + bounds.width, y: bounds.y + bounds.height });
+        addCandidate({ x: bounds.x, y: bounds.y + bounds.height });
+      } else if (element.type === "polygon") {
+        getPolygonVertices(element).forEach(addCandidate);
+      } else if (element.type === "angle") {
+        addCandidate({ x: element.x, y: element.y });
+        addCandidate({
+          x: element.x + element.radius * Math.cos(element.angle),
+          y: element.y + element.radius * Math.sin(element.angle)
+        });
+      } else if (element.type === "dimension-angle") {
+        addCandidate({ x: element.x, y: element.y });
+        addCandidate({
+          x: element.x + Math.cos(element.ray1Angle) * element.radius,
+          y: element.y + Math.sin(element.ray1Angle) * element.radius
+        });
+        addCandidate({
+          x: element.x + Math.cos(element.ray2Angle) * element.radius,
+          y: element.y + Math.sin(element.ray2Angle) * element.radius
+        });
+      }
+    }
+    if (snapOptions.centers && element.type !== "stroke") {
+      const bounds = getElementBounds(element);
+      addCandidate({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 });
+    }
+    if (snapOptions.strokeEdges || snapOptions.intersections) {
+      for (const segment of getSnapSegments(element, index)) {
+        if (segments.length >= 240) break;
+        segments.push(segment);
+      }
+    }
+  });
+  if (snapOptions.strokeEdges) {
+    segments.forEach(segment => addCandidate(closestPointOnSegment(point, segment.start, segment.end)));
+  }
+  if (snapOptions.intersections) {
+    for (let first = 0; first < segments.length; first++) {
+      for (let second = first + 1; second < segments.length; second++) {
+        if (segments[first].owner === segments[second].owner) continue;
+        const intersection = intersectSegments(segments[first], segments[second]);
+        if (intersection) addCandidate(intersection);
+      }
+    }
+  }
+  const nearest = candidates.reduce((best, candidate) => {
+    const distance = Math.hypot(point.x - candidate.x, point.y - candidate.y);
+    return distance < best.distance ? { point: candidate, distance } : best;
+  }, { point, distance: 12 / zoom });
+  return nearest.point;
+}
+
 function setTool(next) {
+  if (next !== "dimension-angle") angleDimensionDraft = null;
   tool = next;
-  if (tool !== "select") selectedIndex = null;
+  if (!["select", "lasso", "node-edit"].includes(tool)) setSelectedIndices([]);
   document.querySelectorAll(".tool-btn").forEach(button => button.classList.toggle("active", button.dataset.tool === tool));
   el.canvas.className = `tool-${tool}`;
   el.toolHint.textContent = getToolLabel();
@@ -801,32 +1573,101 @@ function zoomAt(nextZoom, clientX, clientY) {
   renderCanvas();
 }
 
+function eraseStrokeAt(stroke, point, radius) {
+  const points = stroke.points;
+  if (points.length === 1) {
+    return Math.hypot(points[0].x - point.x, points[0].y - point.y) < radius
+      ? { elements: [], changed: true }
+      : { elements: [stroke], changed: false };
+  }
+  const runs = [];
+  let current = [];
+  let changed = false;
+  const append = value => {
+    const last = current[current.length - 1];
+    if (!last || Math.hypot(value.x - last.x, value.y - last.y) > 1e-4) current.push(value);
+  };
+  const flush = () => {
+    if (current.length > 1) runs.push(current);
+    current = [];
+  };
+  for (let index = 1; index < points.length; index++) {
+    const start = points[index - 1];
+    const end = points[index];
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const fx = start.x - point.x;
+    const fy = start.y - point.y;
+    const lengthSquared = dx * dx + dy * dy;
+    const cuts = [0, 1];
+    if (lengthSquared > 0) {
+      const projection = -(fx * dx + fy * dy) / lengthSquared;
+      const closest = {
+        x: start.x + Math.max(0, Math.min(1, projection)) * dx,
+        y: start.y + Math.max(0, Math.min(1, projection)) * dy
+      };
+      if (Math.hypot(closest.x - point.x, closest.y - point.y) < radius) changed = true;
+      const b = 2 * (fx * dx + fy * dy);
+      const c = fx * fx + fy * fy - radius * radius;
+      const discriminant = b * b - 4 * lengthSquared * c;
+      if (discriminant > 0) {
+        const root = Math.sqrt(discriminant);
+        const first = (-b - root) / (2 * lengthSquared);
+        const second = (-b + root) / (2 * lengthSquared);
+        if (first > 0 && first < 1) cuts.push(first);
+        if (second > 0 && second < 1) cuts.push(second);
+      }
+    } else if (Math.hypot(start.x - point.x, start.y - point.y) < radius) {
+      changed = true;
+    }
+    cuts.sort((a, b) => a - b);
+    for (let cut = 1; cut < cuts.length; cut++) {
+      const from = cuts[cut - 1];
+      const to = cuts[cut];
+      const middle = (from + to) / 2;
+      const midpoint = { x: start.x + dx * middle, y: start.y + dy * middle };
+      if (Math.hypot(midpoint.x - point.x, midpoint.y - point.y) < radius) {
+        changed = true;
+        flush();
+      } else {
+        append({ x: start.x + dx * from, y: start.y + dy * from });
+        append({ x: start.x + dx * to, y: start.y + dy * to });
+      }
+    }
+  }
+  flush();
+  return changed
+    ? { elements: runs.map(run => ({ ...stroke, points: run })), changed: true }
+    : { elements: [stroke], changed: false };
+}
+
 function eraseAt(point) {
   const note = activeNote();
   const radius = (strokeSize * 2 + 12) / zoom;
   let removed = false;
-  note.elements = note.elements.filter(element => {
-    let hit = false;
+  note.elements = note.elements.flatMap(element => {
     if (element.type === "stroke") {
-      hit = element.points.length === 1
-        ? Math.hypot(element.points[0].x - point.x, element.points[0].y - point.y) < radius
-        : element.points.some((start, index) => index > 0 && distanceToSegment(point, element.points[index - 1], start) < radius);
-    } else if (element.type === "text") {
+      const result = eraseStrokeAt(element, point, radius);
+      removed = removed || result.changed;
+      return result.elements;
+    }
+    let hit = false;
+    if (element.type === "text") {
       const bounds = getElementBounds(element);
       hit = point.x >= bounds.x - radius && point.x <= bounds.x + bounds.width + radius &&
         point.y >= bounds.y - radius && point.y <= bounds.y + bounds.height + radius;
-    } else if (element.type === "line" || element.type === "arrow") {
-      hit = distanceToSegment(point, { x: element.x1, y: element.y1 }, { x: element.x2, y: element.y2 }) < radius;
+    } else if (["line", "arrow", "ruler", "circle", "polygon", "angle", "dimension-length", "dimension-radius", "dimension-angle"].includes(element.type)) {
+      hit = elementContainsPoint(element, point, radius);
     } else {
       const bounds = getElementBounds(element);
       hit = point.x >= bounds.x - radius && point.x <= bounds.x + bounds.width + radius &&
         point.y >= bounds.y - radius && point.y <= bounds.y + bounds.height + radius;
     }
     if (hit) removed = true;
-    return !hit;
+    return hit ? [] : [element];
   });
   if (removed) {
-    selectedIndex = null;
+    setSelectedIndices([]);
     renderCanvas();
   }
 }
@@ -994,7 +1835,7 @@ function addPdfPage(note, pageNumber) {
   note.pdfPages[note.pdf.currentPage] = note.elements;
   note.pdf.currentPage = pageNumber;
   note.elements = note.pdfPages[pageNumber] || [];
-  selectedIndex = null;
+  setSelectedIndices([]);
   undoStack = [];
   redoStack = [];
   updateHistoryButtons();
@@ -1007,7 +1848,7 @@ el.canvas.addEventListener("pointerdown", event => {
   if (event.button !== 0 && event.pointerType === "mouse") return;
   event.preventDefault();
   el.canvas.setPointerCapture(event.pointerId);
-  const point = pointFromEvent(event);
+  let point = pointFromEvent(event);
   if (tool === "text") {
     textPoint = point;
     el.textDialog.showModal();
@@ -1019,8 +1860,9 @@ el.canvas.addEventListener("pointerdown", event => {
     el.canvas.classList.add("is-panning");
     return;
   }
-  if (tool === "select") {
-    if (selectedIndex !== null && isImageResizeHandle(activeNote().elements[selectedIndex], point)) {
+  if (tool === "select" || tool === "lasso") {
+    if (tool === "select" && selectedIndices.length <= 1 && selectedIndex !== null &&
+        isImageResizeHandle(activeNote().elements[selectedIndex], point)) {
       const image = activeNote().elements[selectedIndex];
       gesture = {
         type: "resize",
@@ -1033,13 +1875,93 @@ el.canvas.addEventListener("pointerdown", event => {
       };
       return;
     }
-    selectedIndex = findElementAt(point);
-    if (selectedIndex !== null) gesture = { type: "move", index: selectedIndex, last: point, moved: false };
+    const hit = tool === "select" ? findElementAt(point) : null;
+    if (hit !== null) {
+      if (event.shiftKey && selectedIndices.includes(hit)) {
+        setSelectedIndices(selectedIndices.filter(index => index !== hit));
+        renderCanvas();
+        return;
+      }
+      if (event.shiftKey) setSelectedIndices([...selectedIndices, hit]);
+      else if (!selectedIndices.includes(hit)) setSelectedIndices([hit]);
+      gesture = { type: "move", indexes: selectedIndices.slice(), last: point, moved: false };
+    } else if (tool === "lasso") {
+      gesture = { type: "lasso", points: [point] };
+    } else {
+      gesture = { type: "box-select", start: point, current: point };
+    }
+    renderCanvas();
+    return;
+  }
+  if (tool === "node-edit") {
+    const node = findEditableNodeAt(point);
+    if (node) {
+      setSelectedIndices([node.index]);
+      gesture = { type: "node-edit", index: node.index, nodeId: node.id, last: point, moved: false };
+    } else {
+      setSelectedIndices([]);
+    }
+    renderCanvas();
+    return;
+  }
+  if (tool === "trim") {
+    gesture = { type: "trim", last: point, changed: trimLineAt(point) };
+    renderCanvas();
+    return;
+  }
+  if (tool === "dimension-angle") {
+    point = getSnappedPoint(point);
+    if (!angleDimensionDraft) {
+      angleDimensionDraft = { vertex: point, preview: point };
+      el.toolHint.textContent = "Angle dimension · click the first ray";
+    } else if (!angleDimensionDraft.ray1) {
+      if (Math.hypot(point.x - angleDimensionDraft.vertex.x, point.y - angleDimensionDraft.vertex.y) < 1) {
+        showToast("Choose a point away from the angle vertex.");
+        return;
+      }
+      angleDimensionDraft.ray1 = point;
+      angleDimensionDraft.preview = point;
+      el.toolHint.textContent = "Angle dimension · click the second ray";
+    } else {
+      const { vertex, ray1 } = angleDimensionDraft;
+      if (Math.hypot(point.x - vertex.x, point.y - vertex.y) < 1) {
+        showToast("Choose a point away from the angle vertex.");
+        return;
+      }
+      const ray1Angle = Math.atan2(ray1.y - vertex.y, ray1.x - vertex.x);
+      const ray2Angle = Math.atan2(point.y - vertex.y, point.x - vertex.x);
+      const firstLength = Math.hypot(ray1.x - vertex.x, ray1.y - vertex.y);
+      const secondLength = Math.hypot(point.x - vertex.x, point.y - vertex.y);
+      pushUndo();
+      activeNote().elements.push({
+        type: "dimension-angle",
+        x: vertex.x,
+        y: vertex.y,
+        ray1Angle,
+        ray2Angle,
+        radius: Math.max(24, Math.min(firstLength, secondLength, 100)),
+        color: ink,
+        width: strokeSize
+      });
+      setSelectedIndices([activeNote().elements.length - 1]);
+      angleDimensionDraft = null;
+      el.toolHint.textContent = getToolLabel();
+      updateNote();
+    }
+    renderCanvas();
+    return;
+  }
+  const geometryTools = ["line", "arrow", "rect", "ellipse", "triangle", "ruler", "circle", "angle", "polygon", "dimension-length", "dimension-radius"];
+  if (geometryTools.includes(tool)) point = getSnappedPoint(point);
+  if (tool === "laser") {
+    const trail = { points: [point], expiresAt: null };
+    laserTrails.push(trail);
+    gesture = { type: "laser", trail };
     renderCanvas();
     return;
   }
   selectedIndex = null;
-  pushUndo();
+  if (!geometryTools.includes(tool)) pushUndo();
   if (tool === "eraser") {
     gesture = { type: "eraser" };
     eraseAt(point);
@@ -1058,20 +1980,47 @@ el.canvas.addEventListener("pointerdown", event => {
     renderCanvas();
     return;
   }
-  if (["line", "arrow", "rect", "ellipse"].includes(tool)) {
-    draft = { type: tool, x1: point.x, y1: point.y, x2: point.x, y2: point.y, color: ink, width: strokeSize, alpha: 1 };
+  if (geometryTools.includes(tool)) {
+    if (tool === "angle") {
+      draft = { type: "angle", x: point.x, y: point.y, radius: 0, angle: 0, color: ink, width: strokeSize };
+    } else if (tool === "polygon" || tool === "triangle") {
+      draft = {
+        type: "polygon",
+        x: point.x,
+        y: point.y,
+        radius: 0,
+        rotation: 0,
+        sides: tool === "triangle" ? 3 : Number(document.querySelector("#polygonSides").value),
+        color: ink,
+        width: strokeSize
+      };
+    } else {
+      draft = { type: tool, x1: point.x, y1: point.y, x2: point.x, y2: point.y, color: ink, width: strokeSize, alpha: 1 };
+    }
     gesture = { type: "shape" };
   }
 });
 
 el.canvas.addEventListener("pointermove", event => {
-  if (!gesture) return;
   const point = pointFromEvent(event);
+  if (!gesture) {
+    if (angleDimensionDraft) {
+      angleDimensionDraft.preview = getSnappedPoint(point);
+      renderCanvas();
+    }
+    return;
+  }
   if (gesture.type === "pan") {
     panX = gesture.panX + event.clientX - gesture.x;
     panY = gesture.panY + event.clientY - gesture.y;
   } else if (gesture.type === "draw") {
     draft.points.push(point);
+  } else if (gesture.type === "laser") {
+    const previous = gesture.trail.points[gesture.trail.points.length - 1];
+    if (Math.hypot(point.x - previous.x, point.y - previous.y) > 1 / zoom) {
+      gesture.trail.points.push(point);
+      if (gesture.trail.points.length > 2000) gesture.trail.points.shift();
+    }
   } else if (gesture.type === "eraser") {
     eraseAt(point);
   } else if (gesture.type === "move") {
@@ -1082,9 +2031,28 @@ el.canvas.addEventListener("pointermove", event => {
         pushUndo();
         gesture.moved = true;
       }
-      moveElement(activeNote().elements[gesture.index], dx, dy);
+      gesture.indexes.forEach(index => moveElement(activeNote().elements[index], dx, dy));
       gesture.last = point;
     }
+  } else if (gesture.type === "node-edit") {
+    if (point.x !== gesture.last.x || point.y !== gesture.last.y) {
+      if (!gesture.moved) {
+        pushUndo();
+        gesture.moved = true;
+      }
+      moveEditableNode(activeNote().elements[gesture.index], gesture.nodeId, getSnappedPoint(point));
+      gesture.last = point;
+    }
+  } else if (gesture.type === "trim") {
+    if (Math.hypot(point.x - gesture.last.x, point.y - gesture.last.y) > 8 / zoom) {
+      gesture.changed = trimLineAt(point) || gesture.changed;
+      gesture.last = point;
+    }
+  } else if (gesture.type === "box-select") {
+    gesture.current = point;
+  } else if (gesture.type === "lasso") {
+    const previous = gesture.points[gesture.points.length - 1];
+    if (Math.hypot(point.x - previous.x, point.y - previous.y) > 3 / zoom) gesture.points.push(point);
   } else if (gesture.type === "resize") {
     const image = activeNote().elements[gesture.index];
     const width = Math.max(32, gesture.width + point.x - gesture.startX);
@@ -1096,21 +2064,61 @@ el.canvas.addEventListener("pointermove", event => {
     image.width = width;
     image.height = height;
   } else if (gesture.type === "shape") {
-    draft.x2 = point.x;
-    draft.y2 = point.y;
+    if (draft.type === "angle") {
+      const snappedPoint = getSnappedPoint(point);
+      draft.radius = Math.hypot(snappedPoint.x - draft.x, snappedPoint.y - draft.y);
+      const angle = Math.atan2(snappedPoint.y - draft.y, snappedPoint.x - draft.x);
+      draft.angle = document.querySelector("#snapAngles").checked ? snappedAngle(angle) : angle;
+    } else if (draft.type === "polygon") {
+      const snappedPoint = getSnappedPoint(point);
+      draft.radius = Math.hypot(snappedPoint.x - draft.x, snappedPoint.y - draft.y);
+      const rotation = Math.atan2(snappedPoint.y - draft.y, snappedPoint.x - draft.x);
+      draft.rotation = document.querySelector("#snapAngles").checked ? snappedAngle(rotation) : rotation;
+    } else {
+      const start = { x: draft.x1, y: draft.y1 };
+      let end = getSnappedPoint(point);
+      if (["line", "arrow", "ruler"].includes(draft.type)) {
+        end = snapEndpoint(start, end, event.shiftKey);
+      } else if ((draft.type === "rect" || draft.type === "ellipse") && event.shiftKey) {
+        const side = Math.max(Math.abs(end.x - start.x), Math.abs(end.y - start.y));
+        end = {
+          x: start.x + Math.sign(end.x - start.x || 1) * side,
+          y: start.y + Math.sign(end.y - start.y || 1) * side
+        };
+      }
+      draft.x2 = end.x;
+      draft.y2 = end.y;
+    }
   }
   renderCanvas();
 });
 
 function finishGesture(event) {
   if (!gesture) return;
-  if (gesture.type === "draw" || gesture.type === "shape") {
-    if (draft) activeNote().elements.push(draft);
+  if (gesture.type === "box-select" || gesture.type === "lasso") {
+    selectElementsInMarquee(gesture);
+  } else if (gesture.type === "draw" || gesture.type === "shape") {
+    let added = false;
+    if (draft && (!["circle", "polygon", "angle", "dimension-angle"].includes(draft.type) ||
+        (draft.type === "circle"
+          ? Math.hypot(draft.x2 - draft.x1, draft.y2 - draft.y1) > 1
+          : draft.radius > 1))) {
+      if (gesture.type === "shape") pushUndo();
+      activeNote().elements.push(draft);
+      added = true;
+    }
     draft = null;
-    updateNote();
+    if (added) updateNote();
   } else if (gesture.type === "eraser") {
     updateNote();
+  } else if (gesture.type === "laser") {
+    gesture.trail.expiresAt = Date.now() + 850;
+    scheduleLaserFade();
   } else if (gesture.type === "move" && gesture.moved) {
+    updateNote();
+  } else if (gesture.type === "node-edit" && gesture.moved) {
+    updateNote();
+  } else if (gesture.type === "trim" && gesture.changed) {
     updateNote();
   } else if (gesture.type === "resize" && gesture.changed) {
     updateNote();
@@ -1184,6 +2192,24 @@ document.querySelector("#btnGrid").addEventListener("click", event => {
   event.currentTarget.classList.toggle("active", showGrid);
   localStorage.setItem(GRID_KEY, String(showGrid));
   renderCanvas();
+});
+document.querySelector("#btnSnapping").addEventListener("click", () => {
+  document.querySelector("#snapEndpoints").checked = snapOptions.endpoints;
+  document.querySelector("#snapIntersections").checked = snapOptions.intersections;
+  document.querySelector("#snapCenters").checked = snapOptions.centers;
+  document.querySelector("#snapStrokeEdges").checked = snapOptions.strokeEdges;
+  document.querySelector("#snapDialog").showModal();
+});
+document.querySelector("#snapForm").addEventListener("submit", event => {
+  event.preventDefault();
+  snapOptions = {
+    endpoints: document.querySelector("#snapEndpoints").checked,
+    intersections: document.querySelector("#snapIntersections").checked,
+    centers: document.querySelector("#snapCenters").checked,
+    strokeEdges: document.querySelector("#snapStrokeEdges").checked
+  };
+  localStorage.setItem(SNAPPING_KEY, JSON.stringify(snapOptions));
+  document.querySelector("#snapDialog").close();
 });
 document.querySelector("#btnMode").addEventListener("click", () => {
   document.querySelectorAll(".mode-option").forEach(option => option.classList.toggle("selected", option.value === activeNote().mode));
@@ -1260,7 +2286,7 @@ document.querySelector("#formulaForm").addEventListener("submit", async event =>
       };
       note.elements.push(formula);
     }
-    selectedIndex = note.elements.indexOf(formula);
+    setSelectedIndices([note.elements.indexOf(formula)]);
     formulaEditIndex = null;
     updateNote();
     renderCanvas();
@@ -1300,7 +2326,7 @@ document.querySelector("#graphForm").addEventListener("submit", event => {
     const graph = buildGraphElement();
     pushUndo();
     activeNote().elements.push(graph);
-    selectedIndex = activeNote().elements.length - 1;
+    setSelectedIndices([activeNote().elements.length - 1]);
     updateNote();
     renderCanvas();
     document.querySelector("#graphDialog").close();
@@ -1344,7 +2370,7 @@ document.querySelector("#imageInput").addEventListener("change", async event => 
     };
     pushUndo();
     activeNote().elements.push(image);
-    selectedIndex = activeNote().elements.length - 1;
+    setSelectedIndices([activeNote().elements.length - 1]);
     updateNote();
     renderCanvas();
     preloadVisibleMedia(activeNote());
@@ -1449,8 +2475,13 @@ async function exportPng() {
           { x: element.x, y: element.y },
           { x: element.x + element.width, y: element.y + element.height }
         );
-      }
-      else points.push({ x: element.x1, y: element.y1 }, { x: element.x2, y: element.y2 });
+      } else if (["circle", "polygon", "angle", "dimension-angle", "ruler", "dimension-length", "dimension-radius"].includes(element.type)) {
+        const bounds = getElementBounds(element);
+        points.push(
+          { x: bounds.x, y: bounds.y },
+          { x: bounds.x + bounds.width, y: bounds.y + bounds.height }
+        );
+      } else points.push({ x: element.x1, y: element.y1 }, { x: element.x2, y: element.y2 });
     });
     const minX = points.length ? Math.min(...points.map(p => p.x)) : 0;
     const minY = points.length ? Math.min(...points.map(p => p.y)) : 0;
@@ -1608,8 +2639,11 @@ document.addEventListener("keydown", event => {
   } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y" && !typing) {
     event.preventDefault();
     redo();
+  } else if (!typing && (event.key === "Delete" || event.key === "Backspace") && selectedIndices.length) {
+    event.preventDefault();
+    deleteSelectedElements();
   } else if (!typing && !event.ctrlKey && !event.metaKey) {
-    const shortcuts = { p: "pen", h: "highlighter", e: "eraser", v: "select", t: "text" };
+    const shortcuts = { p: "pen", h: "highlighter", l: "laser", e: "eraser", v: "select", t: "text" };
     if (shortcuts[event.key.toLowerCase()]) setTool(shortcuts[event.key.toLowerCase()]);
     if (event.key.toLowerCase() === "b") document.querySelector("#btnSidebarToggle").click();
     if (event.key === "[") setStrokeSize(strokeSize - 1);

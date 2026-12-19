@@ -29,12 +29,18 @@
           <button class="btn icon-btn tool-btn" data-tool="highlighter" title="Highlighter (H)" aria-label="Highlighter">
             <svg viewBox="0 0 24 24"><path d="m4 15 9-9 6 6-9 9H4zM12 7l6 6M4 20h15"/></svg>
           </button>
+          <button class="btn icon-btn tool-btn" data-tool="laser" title="Laser pointer (L)" aria-label="Laser pointer">
+            <svg viewBox="0 0 24 24"><path d="M5 19 14 10"/><path d="m12 6 1-3m4 6 3-1m-6 10 1 3m4-6 3 1"/><circle cx="15" cy="9" r="2" fill="currentColor"/></svg>
+          </button>
           <button class="btn icon-btn tool-btn" data-tool="eraser" title="Eraser (E)" aria-label="Eraser">
             <svg viewBox="0 0 24 24"><path d="m4 14 9-9a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3l-8 8H8z"/><path d="m9 9 8 8M14 20h6"/></svg>
           </button>
           <span class="tool-divider"></span>
           <button class="btn icon-btn tool-btn" data-tool="select" title="Select / move objects (V)" aria-label="Select">
             <svg viewBox="0 0 24 24"><path d="m5 3 14 11-7 1-3 6z"/></svg>
+          </button>
+          <button class="btn icon-btn tool-btn" data-tool="lasso" title="Freeform lasso selection" aria-label="Lasso select">
+            <svg viewBox="0 0 24 24"><path d="M19 11c0-4-3-7-7-7S5 7 5 11c0 3 2 5 5 5 4 0 6-3 6-6 0-2-1-3-3-3s-3 1-3 3c0 2 1 3 3 3 2 0 4-1 6-3M17 17l3 3"/></svg>
           </button>
           <button class="btn icon-btn tool-btn" data-tool="pan" title="Pan canvas (Space + drag)" aria-label="Pan canvas">
             <svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M12 2l-3 3m3-3 3 3M22 12l-3-3m3 3-3 3M12 22l-3-3m3 3 3-3M2 12l3-3m-3 3 3 3"/></svg>
@@ -66,12 +72,26 @@
         <button class="btn geometry-btn tool-btn" data-tool="arrow" title="Arrow">↗ <span>Arrow</span></button>
         <button class="btn geometry-btn tool-btn" data-tool="rect" title="Rectangle"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1"/></svg><span>Rectangle</span></button>
         <button class="btn geometry-btn tool-btn" data-tool="ellipse" title="Ellipse"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="6"/></svg><span>Ellipse</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="triangle" title="Regular triangle"><span class="tool-mobile-label">△</span><span class="tool-label">Triangle</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="ruler" title="Ruler · draw a measured straight edge"><span class="tool-mobile-label">R</span><span class="tool-label">Ruler</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="circle" title="Compass · draw a circle"><span class="tool-mobile-label">⊙</span><span class="tool-label">Compass</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="angle" title="Protractor · draw and measure an angle"><span class="tool-mobile-label">∠</span><span class="tool-label">Angle</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="polygon" title="Draw a regular polygon"><span class="tool-mobile-label">⬡</span><span class="tool-label">Polygon</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="dimension-length" title="Measure distance between two points"><span class="tool-mobile-label">L</span><span class="tool-label">Length</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="dimension-radius" title="Measure a radius"><span class="tool-mobile-label">R</span><span class="tool-label">Radius</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="dimension-angle" title="Click a vertex, then two rays"><span class="tool-mobile-label">∠</span><span class="tool-label">Angle dim</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="node-edit" title="Drag geometry endpoints and vertices"><span class="tool-mobile-label">N</span><span class="tool-label">Nodes</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="trim" title="Trim line segments at intersections"><span class="tool-mobile-label">T</span><span class="tool-label">Trim</span></button>
         <button class="btn geometry-btn tool-btn" data-tool="select" title="Select and move objects"><svg viewBox="0 0 24 24"><path d="m5 3 14 11-7 1-3 6z"/></svg><span>Select</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="lasso" title="Freeform lasso selection"><span class="tool-mobile-label">⌁</span><span class="tool-label">Lasso</span></button>
         <button class="btn geometry-btn tool-btn" data-tool="pan" title="Pan canvas"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M12 2l-3 3m3-3 3 3M22 12l-3-3m3 3-3 3M12 22l-3-3m3 3 3-3M2 12l3-3m-3 3 3 3"/></svg><span>Pan</span></button>
         <button class="btn geometry-btn tool-btn" data-tool="text" title="Add text">T <span>Text</span></button>
         <span class="toolbar-divider"></span>
         <label class="color-control" title="Ink color · C next color, Shift+C previous color"><span class="toolbar-label">INK</span><input id="colorInput" type="color" value="#27334a" aria-label="Ink color" /></label>
         <label class="size-control" title="Stroke size · [ thinner, ] thicker"><span class="toolbar-label">SIZE</span><input id="sizeInput" type="range" min="1" max="28" value="4" /><output id="sizeValue">4</output></label>
+        <label class="geometry-setting" title="Number of sides for regular polygons"><span>SIDES</span><select id="polygonSides" aria-label="Polygon sides"><option>3</option><option>4</option><option>5</option><option selected>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option></select></label>
+        <label class="geometry-setting snap-setting" title="Snap measured angles to 15 degree increments"><input id="snapAngles" type="checkbox" /><span>Snap 15°</span></label>
+        <button class="btn geometry-btn" id="btnSnapping" title="Choose geometry snapping targets">Snap options</button>
         <span class="toolbar-divider"></span>
         <span class="toolbar-label">INSERT</span>
         <button class="btn geometry-btn" id="btnOpenPdf" title="Open a multi-page PDF">PDF</button>
@@ -187,9 +207,44 @@
         <button class="btn btn-primary" type="submit" id="graphSubmit">Insert graph</button>
       </form>
     </dialog>
+    <dialog id="snapDialog" class="feature-dialog">
+      <form method="dialog" id="snapForm">
+        <div class="dialog-heading"><div><p class="eyebrow">DRAFTING</p><h2>Snapping options</h2></div><button class="btn icon-btn" aria-label="Close">×</button></div>
+        <label class="snap-option"><input id="snapEndpoints" type="checkbox" checked /> Endpoints</label>
+        <label class="snap-option"><input id="snapIntersections" type="checkbox" checked /> Intersections</label>
+        <label class="snap-option"><input id="snapCenters" type="checkbox" checked /> Centers</label>
+        <label class="snap-option"><input id="snapStrokeEdges" type="checkbox" checked /> Stroke edges</label>
+        <p class="field-help">Geometry snaps when the pointer is within 12 canvas units.</p>
+        <button class="btn btn-primary" id="btnSaveSnapping" value="save">Apply settings</button>
+      </form>
+    </dialog>
     <div id="toast" class="toast" role="status"></div>
     <script>
-      window.MathJax = { startup: { typeset: false }, svg: { fontCache: "local" } };
+      window.MathJax = {
+        loader: {
+          paths: { mathjax: "vendor/mathjax" },
+          load: [
+            "[tex]/amscd", "[tex]/bbox", "[tex]/bbm", "[tex]/boldsymbol",
+            "[tex]/bussproofs", "[tex]/cancel", "[tex]/cases", "[tex]/centernot",
+            "[tex]/colortbl", "[tex]/colorv2", "[tex]/dsfont", "[tex]/empheq",
+            "[tex]/enclose", "[tex]/extpfeil", "[tex]/gensymb", "[tex]/mathtools",
+            "[tex]/mhchem", "[tex]/physics", "[tex]/textcomp", "[tex]/unicode",
+            "[tex]/units", "[tex]/upgreek"
+          ]
+        },
+        tex: {
+          packages: {
+            "[+]": [
+              "amscd", "bbox", "bbm", "boldsymbol", "bussproofs", "cancel",
+              "cases", "centernot", "colortbl", "colorv2", "dsfont", "empheq",
+              "enclose", "extpfeil", "gensymb", "mathtools", "mhchem",
+              "physics", "textcomp", "unicode", "units", "upgreek"
+            ]
+          }
+        },
+        startup: { typeset: false },
+        svg: { fontCache: "local" }
+      };
     </script>
     <script src="vendor/mathjax/tex-svg.js"></script>
     <script src="vendor/engines.js"></script>

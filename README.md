@@ -6,6 +6,10 @@ Scribble is a local-first notebook website for handwritten notes, sketches, anno
 
 - Infinite or centered A4 canvas with zoom, pan, and optional grid.
 - Pen, highlighter, eraser, line, arrow, rectangle, ellipse, and text tools.
+- Geometry tools for measured rulers, compass circles, angle and length dimensions, and regular polygons.
+- CAD-style snapping, box/lasso selection, geometry node editing, and intersection-based quick trim.
+- Partial-stroke erasing that splits ink around the eraser path.
+- A temporary laser pointer for presentations; marks fade and are not saved.
 - Multi-page PDF viewer with a separate annotation layer on each page.
 - Insert, move, and resize raster images.
 - Editable LaTeX formula objects with an in-dialog preview.
@@ -27,9 +31,22 @@ Open <http://localhost:4173>. Use a local web server rather than opening `index.
 
 ### Canvas and drawing
 
-Choose **Infinite** or **A4 page** from the canvas mode menu. Select a drawing tool and drag on the canvas; the Text tool opens a dialog when you click. Use **Select** to drag objects. For images, drag the lower-right selection handle to resize. Eraser removes whole objects. Pan with the Pan tool or hold `Space` while dragging. Zoom with the on-screen controls or the mouse wheel.
+Choose **Infinite** or **A4 page** from the canvas mode menu. Select a drawing tool and drag on the canvas; the Text tool opens a dialog when you click. Use **Select** to move objects, Shift-click to add or remove objects, or drag an empty area to box-select. **Lasso** selects objects inside a freeform boundary. **Nodes** lets you drag available endpoints and vertices. **Laser pointer** (or `L`) draws temporary marks that fade automatically and are not included in saved notes or exports. For images, drag the lower-right selection handle to resize. The Eraser removes the ink it passes over while preserving stroke sections outside its path; non-stroke objects are removed as whole objects. Pan with the Pan tool or hold `Space` while dragging. Zoom with the on-screen controls or the mouse wheel.
 
 The Ink picker and Size slider affect new marks. Existing marks retain their saved styling. `C` and `Shift+C` cycle through preset ink colors; `[` and `]` adjust stroke size.
+
+### Geometry tools
+
+- **Ruler:** drag between two points to draw a straight edge with ticks every 20 canvas units and a total-length label. The unit scale is a drawing reference, not a physical measurement calibration.
+- **Compass:** drag from the circle center outward to set its radius.
+- **Angle:** drag from a vertex to make an angle from the right-facing horizontal ray; the arc displays the angle in degrees.
+- **Polygon:** choose 3–16 sides, then drag from the center to set the radius and orientation.
+- **Length / Radius / Angle dim:** create dimension annotations by dragging the measured points; angle dimensions use three clicks (vertex, first ray, second ray).
+- **Nodes:** select a geometry endpoint or vertex and drag to edit it.
+- **Trim:** click or drag on a line, arrow, or ruler segment to remove the portion between its intersections. Clicking directly on an intersection does not trim.
+- **Snap options:** enable endpoint, intersection, center, and stroke-edge snapping. **Snap 15°** separately constrains line, arrow, ruler, angle, and polygon orientations.
+
+Geometry objects can be selected, moved, erased, undone, saved, included in backups, and exported with the rest of the canvas.
 
 ### PDFs
 
@@ -43,7 +60,7 @@ Choose **Image** and select a raster image (for example PNG, JPEG, GIF, or WebP)
 
 ### LaTeX formulas
 
-Choose **ƒx**, enter LaTeX, review the preview, and select **Insert formula**. Select and drag the formula like other canvas objects. With **Select** active, double-click a formula to edit its source. Formula objects remain editable in Scribble and are rendered into PNG exports.
+Choose **ƒx**, enter LaTeX, review the preview, and select **Insert formula**. Select and drag the formula like other canvas objects. With **Select** active, double-click a formula to edit its source. Formula objects remain editable in Scribble and are rendered into PNG exports. MathJax is hosted locally with common extensions for physics notation, chemistry (`\ce`), cancellation, units, matrices, and related TeX constructs. This is a broad MathJax TeX subset, not an unrestricted TeX installation; arbitrary third-party packages and custom macros are not supported.
 
 ### Graphs
 
