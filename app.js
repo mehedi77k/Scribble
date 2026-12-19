@@ -29,14 +29,47 @@ function isValidElement(element) {
     return Number.isFinite(element.x1) && Number.isFinite(element.y1) &&
       Number.isFinite(element.x2) && Number.isFinite(element.y2);
   }
-  return element.type === "text" && Number.isFinite(element.x) &&
-    Number.isFinite(element.y) && typeof element.text === "string";
+  if (element.type === "text") {
+    return Number.isFinite(element.x) && Number.isFinite(element.y) && typeof element.text === "string";
+  }
+  if (element.type === "image") {
+    return typeof element.mediaId === "string" && Number.isFinite(element.x) &&
+      Number.isFinite(element.y) && Number.isFinite(element.width) && element.width > 0 &&
+      Number.isFinite(element.height) && element.height > 0;
+  }
+  if (element.type === "formula") {
+    return typeof element.latex === "string" && element.latex.length <= 2000 &&
+      Number.isFinite(element.x) && Number.isFinite(element.y) &&
+      Number.isFinite(element.width) && element.width > 0 &&
+      Number.isFinite(element.height) && element.height > 0;
+  }
+  if (element.type === "graph") {
+    return ["cartesian", "parametric", "polar"].includes(element.graphType) &&
+      [element.x, element.y, element.width, element.height, element.domainMin, element.domainMax,
+        element.yMin, element.yMax].every(Number.isFinite) &&
+      element.width > 0 && element.height > 0 && element.domainMax > element.domainMin &&
+      element.yMax > element.yMin && Array.isArray(element.paths) && element.paths.length <= 501 &&
+      element.paths.reduce((count, path) => count + (Array.isArray(path) ? path.length : 0), 0) <= 501 &&
+      element.paths.every(path => Array.isArray(path) &&
+        path.length <= 1000 && path.every(point => point && Number.isFinite(point.x) && Number.isFinite(point.y)));
+  }
+  return false;
 }
 
 function isValidNote(note) {
-  return note && typeof note === "object" && typeof note.title === "string" &&
-    Array.isArray(note.elements) && note.elements.every(isValidElement) &&
-    (note.mode === undefined || note.mode === "infinite" || note.mode === "a4");
+  if (!note || typeof note !== "object" || typeof note.title !== "string" ||
+      !Array.isArray(note.elements) || note.elements.length > 10000 ||
+      !note.elements.every(isValidElement) ||
+      (note.mode !== undefined && note.mode !== "infinite" && note.mode !== "a4") ||
+      (!note.pdf && note.pdfPages)) return false;
+  const validPdfPages = !note.pdfPages ||
+    (typeof note.pdfPages === "object" &&
+      Object.values(note.pdfPages).every(elements => Array.isArray(elements) &&
+        elements.length <= 10000 && elements.every(isValidElement)));
+  return !note.pdf || (typeof note.pdf.mediaId === "string" &&
+    Number.isInteger(note.pdf.pageCount) && note.pdf.pageCount > 0 && note.pdf.pageCount <= 2000 &&
+    Number.isInteger(note.pdf.currentPage) && note.pdf.currentPage > 0 &&
+    note.pdf.currentPage <= note.pdf.pageCount && validPdfPages);
 }
 
 function loadNotes() {
@@ -78,6 +111,11 @@ let redoStack = [];
 let saveTimer = null;
 let toastTimer = null;
 let textPoint = null;
+let formulaEditIndex = null;
+const imageCache = new Map();
+const formulaCache = new Map();
+const pdfDocumentCache = new Map();
+const pdfPageCache = new Map();
 const MAX_HISTORY = 40;
 
 const el = {
@@ -104,8 +142,148 @@ const el = {
 const ctx = el.canvas.getContext("2d");
 const activeNote = () => notes.find(note => note.id === activeId);
 
+function syncPdfPage(note = activeNote()) {
+  if (!note?.pdf) return;
+  note.pdfPages ||= {};
+  note.pdfPages[note.pdf.currentPage] = note.elements;
+}
+
+function getPageSize(note = activeNote()) {
+  if (note?.pdf) {
+    const size = note.pdf.pageSizes?.[note.pdf.currentPage - 1];
+    if (size && Number.isFinite(size.width) && Number.isFinite(size.height)) return size;
+    return { width: 794, height: 1123 };
+  }
+  return { width: 794, height: 1123 };
+}
+
+function updatePdfControls(note = activeNote()) {
+  const controls = document.querySelector("#pdfPageControls");
+  controls.hidden = !note?.pdf;
+  if (!note?.pdf) return;
+  document.querySelector("#pdfPageLabel").textContent =
+    `Page ${note.pdf.currentPage} of ${note.pdf.pageCount}`;
+  document.querySelector("#btnPdfPrevious").disabled = note.pdf.currentPage <= 1;
+  document.querySelector("#btnPdfNext").disabled = note.pdf.currentPage >= note.pdf.pageCount;
+}
+
+async function getPdfDocument(mediaId) {
+  if (!pdfDocumentCache.has(mediaId)) {
+    pdfDocumentCache.set(mediaId, (async () => {
+      const blob = await window.ScribbleMedia.get(mediaId);
+      if (!blob) throw new Error("The PDF file is missing from this browser's media storage.");
+      const { pdfjsLib } = window.ScribbleEngines;
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.mjs";
+      const documentTask = pdfjsLib.getDocument({
+        data: await blob.arrayBuffer(),
+        cMapUrl: "vendor/pdfjs/cmaps/",
+        cMapPacked: true,
+        standardFontDataUrl: "vendor/pdfjs/standard_fonts/",
+        wasmUrl: "vendor/pdfjs/wasm/"
+      });
+      return documentTask.promise;
+    })());
+  }
+  return pdfDocumentCache.get(mediaId);
+}
+
+async function ensurePdfPage(note, pageNumber = note.pdf.currentPage) {
+  const key = `${note.pdf.mediaId}:${pageNumber}`;
+  if (!pdfPageCache.has(key)) {
+    const renderTask = (async () => {
+      const pdfDocument = await getPdfDocument(note.pdf.mediaId);
+      const page = await pdfDocument.getPage(pageNumber);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const scale = 794 / baseViewport.width;
+      const viewport = page.getViewport({ scale });
+      const pixelRatio = 1.5;
+      const pageCanvas = window.document.createElement("canvas");
+      pageCanvas.width = Math.ceil(viewport.width * pixelRatio);
+      pageCanvas.height = Math.ceil(viewport.height * pixelRatio);
+      const pageContext = pageCanvas.getContext("2d");
+      await page.render({
+        canvasContext: pageContext,
+        viewport: page.getViewport({ scale: scale * pixelRatio })
+      }).promise;
+      if (!note.pdf.pageSizes) note.pdf.pageSizes = [];
+      note.pdf.pageSizes[pageNumber - 1] = { width: 794, height: viewport.height };
+      return pageCanvas;
+    })();
+    pdfPageCache.set(key, renderTask);
+    renderTask.then(pageCanvas => pdfPageCache.set(key, pageCanvas), () => pdfPageCache.delete(key));
+  }
+  return pdfPageCache.get(key);
+}
+
+async function ensureImage(element) {
+  if (!imageCache.has(element.mediaId)) {
+    const loadTask = (async () => {
+      const blob = await window.ScribbleMedia.get(element.mediaId);
+      if (!blob) throw new Error("An inserted image is missing from this browser's media storage.");
+      const image = new Image();
+      const url = URL.createObjectURL(blob);
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = () => reject(new Error("Could not decode an inserted image."));
+        image.src = url;
+      });
+      return { image, url };
+    })();
+    imageCache.set(element.mediaId, loadTask);
+    loadTask.then(result => imageCache.set(element.mediaId, result), () => imageCache.delete(element.mediaId));
+  }
+  return imageCache.get(element.mediaId);
+}
+
+async function ensureFormula(element) {
+  if (!formulaCache.has(element.id)) {
+    const renderTask = (async () => {
+      await window.MathJax.startup.promise;
+      const rendered = await window.MathJax.tex2svgPromise(element.latex, { display: true });
+      const svg = rendered.querySelector("svg");
+      if (!svg) throw new Error("MathJax did not produce an SVG formula.");
+      const image = new Image();
+      const url = URL.createObjectURL(new Blob(
+        [new XMLSerializer().serializeToString(svg)],
+        { type: "image/svg+xml" }
+      ));
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = () => reject(new Error("Could not decode the rendered formula."));
+        image.src = url;
+      });
+      return { image, url };
+    })();
+    formulaCache.set(element.id, renderTask);
+    renderTask.then(result => formulaCache.set(element.id, result), () => formulaCache.delete(element.id));
+  }
+  return formulaCache.get(element.id);
+}
+
+function preloadVisibleMedia(note) {
+  const pending = [];
+  if (note.pdf) pending.push(ensurePdfPage(note).catch(error => {
+    console.error("Could not render the PDF page.", error);
+    if (activeNote() === note) showToast(error.message || "Could not render this PDF page.");
+  }));
+  note.elements.forEach(element => {
+    if (element.type === "image") pending.push(ensureImage(element).catch(error => {
+      console.error("Could not load an inserted image.", error);
+      if (activeNote() === note) showToast(error.message || "Could not load this image.");
+    }));
+    if (element.type === "formula") pending.push(ensureFormula(element).catch(error => {
+      console.error("Could not render a formula.", error);
+      if (activeNote() === note) showToast(error.message || "Could not render this formula.");
+    }));
+  });
+  Promise.all(pending).then(() => {
+    if (activeNote() === note) renderCanvas();
+  });
+}
+
 function saveNotes() {
   try {
+    syncPdfPage();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
     el.saveState.classList.remove("saving");
     el.saveState.innerHTML = "<i></i> Saved";
@@ -118,6 +296,7 @@ function saveNotes() {
 }
 
 function scheduleSave() {
+  syncPdfPage();
   el.saveState.classList.add("saving");
   el.saveState.innerHTML = "<i></i> Saving";
   clearTimeout(saveTimer);
@@ -164,7 +343,7 @@ function renderNotes() {
     name.textContent = note.title || "Untitled note";
     const meta = document.createElement("span");
     meta.className = "note-meta";
-    meta.textContent = `${note.elements.length} ${note.elements.length === 1 ? "stroke" : "strokes"} · ${new Date(note.updatedAt).toLocaleDateString()}`;
+    meta.textContent = `${note.elements.length} ${note.elements.length === 1 ? "object" : "objects"} · ${new Date(note.updatedAt).toLocaleDateString()}`;
     info.append(name, meta);
     const remove = document.createElement("button");
     remove.type = "button";
@@ -177,6 +356,7 @@ function renderNotes() {
 }
 
 function setActiveNote(id) {
+  syncPdfPage(activeNote());
   activeId = id;
   selectedIndex = null;
   const note = activeNote();
@@ -190,6 +370,7 @@ function setActiveNote(id) {
   updateHistoryButtons();
   renderNotes();
   renderCanvas();
+  preloadVisibleMedia(note);
 }
 
 function createNote() {
@@ -271,8 +452,9 @@ function renderCanvas() {
 
   const offset = getSceneOffset(width, height, note.mode);
   if (note.mode === "a4") {
-    const pageW = 794 * zoom;
-    const pageH = 1123 * zoom;
+    const pageSize = getPageSize(note);
+    const pageW = pageSize.width * zoom;
+    const pageH = pageSize.height * zoom;
     const x = offset.x + panX;
     const y = offset.y + panY;
     ctx.save();
@@ -290,17 +472,28 @@ function renderCanvas() {
   ctx.save();
   ctx.translate(panX + offset.x, panY + offset.y);
   ctx.scale(zoom, zoom);
+  if (note.pdf) {
+    const pageSize = getPageSize(note);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, pageSize.width, pageSize.height);
+    const pageCanvas = pdfPageCache.get(`${note.pdf.mediaId}:${note.pdf.currentPage}`);
+    if (pageCanvas && typeof pageCanvas.then !== "function") {
+      ctx.drawImage(pageCanvas, 0, 0, pageSize.width, pageSize.height);
+    }
+  }
   note.elements.forEach(element => drawElement(element));
   if (draft) drawElement(draft);
   drawSelection(note);
   ctx.restore();
   el.hint.classList.toggle("hidden", note.elements.length > 0);
   el.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+  updatePdfControls(note);
 }
 
 function getSceneOffset(width, height, mode) {
+  const pageSize = getPageSize();
   return mode === "a4"
-    ? { x: (width - 794 * zoom) / 2, y: (height - 1123 * zoom) / 2 }
+    ? { x: (width - pageSize.width * zoom) / 2, y: (height - pageSize.height * zoom) / 2 }
     : { x: 0, y: 0 };
 }
 
@@ -362,7 +555,92 @@ function drawElement(element, target = ctx) {
     target.font = "18px Inter, system-ui, sans-serif";
     target.textBaseline = "top";
     element.text.split("\n").forEach((line, index) => target.fillText(line, element.x, element.y + index * 25));
+  } else if (element.type === "image" || element.type === "formula") {
+    const cached = element.type === "image"
+      ? imageCache.get(element.mediaId)
+      : formulaCache.get(element.id);
+    if (cached && typeof cached.then !== "function") {
+      target.drawImage(cached.image, element.x, element.y, element.width, element.height);
+    } else if (element.type === "image") {
+      ensureImage(element).then(() => {
+        if (activeNote()?.elements.includes(element)) renderCanvas();
+      }).catch(error => console.error("Could not load an inserted image.", error));
+    } else {
+      ensureFormula(element).then(() => {
+        if (activeNote()?.elements.includes(element)) renderCanvas();
+      }).catch(error => console.error("Could not render a formula.", error));
+    }
+  } else if (element.type === "graph") {
+    drawGraph(element, target);
   }
+  target.restore();
+}
+
+function drawGraph(element, target) {
+  const { x, y, width, height, domainMin, domainMax, yMin, yMax } = element;
+  const xMin = element.graphType === "cartesian" ? domainMin : yMin;
+  const xMax = element.graphType === "cartesian" ? domainMax : yMax;
+  const color = element.color || DEFAULT_INK;
+  target.save();
+  target.globalAlpha = 1;
+  target.translate(x, y);
+  target.fillStyle = "#fff";
+  target.fillRect(0, 0, width, height);
+  target.strokeStyle = "#dce2ea";
+  target.lineWidth = 1;
+  target.strokeRect(0, 0, width, height);
+  target.font = "11px system-ui, sans-serif";
+  target.fillStyle = "#64748b";
+  target.textAlign = "center";
+  target.textBaseline = "top";
+  const divisions = 10;
+  for (let index = 0; index <= divisions; index++) {
+    const gridX = width * index / divisions;
+    const gridY = height * index / divisions;
+    target.strokeStyle = "rgba(100,116,139,.18)";
+    target.beginPath();
+    target.moveTo(gridX, 0);
+    target.lineTo(gridX, height);
+    target.moveTo(0, gridY);
+    target.lineTo(width, gridY);
+    target.stroke();
+    const xValue = xMin + (xMax - xMin) * index / divisions;
+    target.fillText(Number(xValue.toPrecision(3)).toString(), gridX, height - 14);
+  }
+  const zeroX = xMin <= 0 && xMax >= 0
+    ? width * -xMin / (xMax - xMin)
+    : null;
+  const zeroY = yMin <= 0 && yMax >= 0
+    ? height * yMax / (yMax - yMin)
+    : null;
+  target.strokeStyle = "#64748b";
+  target.lineWidth = 1.5;
+  target.beginPath();
+  if (zeroX !== null) {
+    target.moveTo(zeroX, 0);
+    target.lineTo(zeroX, height);
+  }
+  if (zeroY !== null) {
+    target.moveTo(0, zeroY);
+    target.lineTo(width, zeroY);
+  }
+  target.stroke();
+  target.strokeStyle = color;
+  target.lineWidth = Math.max(2, element.widthLine || 2);
+  target.lineCap = "round";
+  target.lineJoin = "round";
+  target.save();
+  target.beginPath();
+  target.rect(0, 0, width, height);
+  target.clip();
+  element.paths.forEach(path => {
+    if (!path.length) return;
+    target.beginPath();
+    target.moveTo(path[0].x, path[0].y);
+    path.slice(1).forEach(point => target.lineTo(point.x, point.y));
+    target.stroke();
+  });
+  target.restore();
   target.restore();
 }
 
@@ -379,6 +657,9 @@ function getElementBounds(element) {
     const width = Math.max(...element.text.split("\n").map(line => ctx.measureText(line).width));
     ctx.restore();
     return { x: element.x, y: element.y, width, height: element.text.split("\n").length * 25 };
+  }
+  if (["image", "formula", "graph"].includes(element.type)) {
+    return { x: element.x, y: element.y, width: element.width, height: element.height };
   }
   return {
     x: Math.min(element.x1, element.x2),
@@ -397,6 +678,11 @@ function drawSelection(note) {
   ctx.lineWidth = 1 / zoom;
   ctx.setLineDash([4 / zoom, 3 / zoom]);
   ctx.strokeRect(bounds.x - padding, bounds.y - padding, bounds.width + padding * 2, bounds.height + padding * 2);
+  if (note.elements[selectedIndex].type === "image") {
+    ctx.setLineDash([]);
+    ctx.fillStyle = getComputedStyle(document.body).getPropertyValue("--accent").trim();
+    ctx.fillRect(bounds.x + bounds.width - 4 / zoom, bounds.y + bounds.height - 4 / zoom, 8 / zoom, 8 / zoom);
+  }
   ctx.restore();
 }
 
@@ -418,7 +704,7 @@ function elementContainsPoint(element, point, tolerance) {
     return distanceToSegment(point, { x: element.x1, y: element.y1 }, { x: element.x2, y: element.y2 }) <= tolerance;
   }
   const bounds = getElementBounds(element);
-  if (element.type === "text" || element.type === "rect") {
+  if (["text", "rect", "image", "formula", "graph"].includes(element.type)) {
     return point.x >= bounds.x - tolerance && point.x <= bounds.x + bounds.width + tolerance &&
       point.y >= bounds.y - tolerance && point.y <= bounds.y + bounds.height + tolerance;
   }
@@ -440,6 +726,14 @@ function findElementAt(point) {
   return null;
 }
 
+function isImageResizeHandle(element, point) {
+  if (element?.type !== "image") return false;
+  const bounds = getElementBounds(element);
+  const tolerance = 8 / zoom;
+  return Math.abs(point.x - bounds.x - bounds.width) <= tolerance &&
+    Math.abs(point.y - bounds.y - bounds.height) <= tolerance;
+}
+
 function moveElement(element, dx, dy) {
   if (element.type === "stroke") {
     element.points.forEach(point => {
@@ -447,6 +741,9 @@ function moveElement(element, dx, dy) {
       point.y += dy;
     });
   } else if (element.type === "text") {
+    element.x += dx;
+    element.y += dy;
+  } else if (["image", "formula", "graph"].includes(element.type)) {
     element.x += dx;
     element.y += dy;
   } else {
@@ -542,6 +839,170 @@ function addText(point, text) {
   renderCanvas();
 }
 
+let previewRequest = 0;
+async function updateFormulaPreview() {
+  const request = ++previewRequest;
+  const input = document.querySelector("#formulaInput").value.trim();
+  const preview = document.querySelector("#formulaPreview");
+  const error = document.querySelector("#formulaError");
+  error.textContent = "";
+  preview.replaceChildren();
+  if (!input) return;
+  try {
+    await window.MathJax.startup.promise;
+    const rendered = await window.MathJax.tex2svgPromise(input, { display: true });
+    if (request === previewRequest) preview.replaceChildren(rendered);
+  } catch (renderError) {
+    if (request === previewRequest) error.textContent = renderError.message || "Invalid LaTeX expression.";
+  }
+}
+
+function openFormulaEditor(element, index = null) {
+  formulaEditIndex = index;
+  document.querySelector("#formulaInput").value = element?.latex || "";
+  document.querySelector("#formulaError").textContent = "";
+  document.querySelector("#formulaPreview").replaceChildren();
+  document.querySelector("#formulaDialog").showModal();
+  updateFormulaPreview();
+}
+
+function compileExpression(expression, variables) {
+  const { math } = window.ScribbleEngines;
+  const tree = math.parse(expression);
+  const functions = new Set([
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh",
+    "sqrt", "abs", "exp", "log", "log10", "log2", "min", "max", "floor", "ceil", "round", "sign"
+  ]);
+  const operators = new Set(["+", "-", "*", "/", "^", "%", "mod"]);
+  function validate(node) {
+    if (node.isConstantNode) return typeof node.value === "number";
+    if (node.isSymbolNode) return variables.has(node.name) || ["pi", "e"].includes(node.name);
+    if (node.isParenthesisNode) return validate(node.content);
+    if (node.isOperatorNode) return operators.has(node.op) && node.args.every(validate);
+    if (node.isFunctionNode) {
+      return node.fn.isSymbolNode && functions.has(node.fn.name) && node.args.every(validate);
+    }
+    return false;
+  }
+  if (!validate(tree)) throw new Error("Use numbers, x/t/θ, arithmetic, and supported math functions only.");
+  return tree.compile();
+}
+
+function buildGraphElement() {
+  const graphType = document.querySelector("#graphType").value;
+  const firstExpression = graphType === "cartesian"
+    ? document.querySelector("#graphFx").value.trim()
+    : graphType === "parametric"
+      ? document.querySelector("#graphXt").value.trim()
+      : document.querySelector("#graphRTheta").value.trim();
+  const secondExpression = graphType === "parametric"
+    ? document.querySelector("#graphYt").value.trim()
+    : "";
+  const domainMin = Number(document.querySelector("#graphMin").value);
+  const domainMax = Number(document.querySelector("#graphMax").value);
+  const yMin = Number(document.querySelector("#graphYMin").value);
+  const yMax = Number(document.querySelector("#graphYMax").value);
+  if (![domainMin, domainMax, yMin, yMax].every(Number.isFinite) ||
+      domainMin >= domainMax || yMin >= yMax) {
+    throw new Error("Graph ranges must be finite and increasing.");
+  }
+  const domainSpan = domainMax - domainMin;
+  if (domainSpan > 1e6 || yMax - yMin > 1e6) {
+    throw new Error("Graph ranges must be smaller than 1,000,000 units.");
+  }
+  if (!firstExpression || (graphType === "parametric" && !secondExpression)) {
+    throw new Error("Enter an expression for each graph equation.");
+  }
+  const variables = new Set([graphType === "cartesian" ? "x" : graphType === "polar" ? "theta" : "t"]);
+  const first = compileExpression(firstExpression, variables);
+  const second = graphType === "parametric" ? compileExpression(secondExpression, variables) : null;
+  const width = 520;
+  const height = 360;
+  const paths = [];
+  let path = [];
+  for (let index = 0; index <= 500; index++) {
+    const variable = domainMin + domainSpan * index / 500;
+    const scope = { [graphType === "cartesian" ? "x" : graphType === "polar" ? "theta" : "t"]: variable };
+    try {
+      let x;
+      let y;
+      if (graphType === "cartesian") {
+        x = variable;
+        y = first.evaluate(scope);
+      } else if (graphType === "parametric") {
+        x = first.evaluate(scope);
+        y = second.evaluate(scope);
+      } else {
+        const radius = first.evaluate(scope);
+        x = radius * Math.cos(variable);
+        y = radius * Math.sin(variable);
+      }
+      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("non-finite sample");
+      const xMin = graphType === "cartesian" ? domainMin : yMin;
+      const xMax = graphType === "cartesian" ? domainMax : yMax;
+      if (x < xMin - 10 * (xMax - xMin) || x > xMax + 10 * (xMax - xMin) ||
+          y < yMin - 10 * (yMax - yMin) || y > yMax + 10 * (yMax - yMin)) {
+        throw new Error("sample outside graph");
+      }
+      const point = {
+        x: width * (x - xMin) / (xMax - xMin),
+        y: height * (yMax - y) / (yMax - yMin)
+      };
+      if (path.length && Math.abs(point.y - path[path.length - 1].y) > height * 2) {
+        paths.push(path);
+        path = [];
+      }
+      path.push(point);
+    } catch {
+      // Discontinuous or non-real samples end one curve segment and start another.
+      if (path.length) paths.push(path);
+      path = [];
+    }
+  }
+  if (path.length) paths.push(path);
+  if (!paths.some(points => points.length > 1)) throw new Error("This expression has no plottable values in the chosen range.");
+  const center = canvasCenterPoint();
+  return {
+    type: "graph",
+    graphType,
+    expression: firstExpression,
+    secondExpression,
+    domainMin,
+    domainMax,
+    yMin,
+    yMax,
+    x: center.x - width / 2,
+    y: center.y - height / 2,
+    width,
+    height,
+    color: ink,
+    paths
+  };
+}
+
+function canvasCenterPoint() {
+  const rect = el.canvas.getBoundingClientRect();
+  const offset = getSceneOffset(rect.width, rect.height, activeNote().mode);
+  return {
+    x: (rect.width / 2 - panX - offset.x) / zoom,
+    y: (rect.height / 2 - panY - offset.y) / zoom
+  };
+}
+
+function addPdfPage(note, pageNumber) {
+  if (!note.pdfPages) note.pdfPages = {};
+  note.pdfPages[note.pdf.currentPage] = note.elements;
+  note.pdf.currentPage = pageNumber;
+  note.elements = note.pdfPages[pageNumber] || [];
+  selectedIndex = null;
+  undoStack = [];
+  redoStack = [];
+  updateHistoryButtons();
+  scheduleSave();
+  renderCanvas();
+  preloadVisibleMedia(note);
+}
+
 el.canvas.addEventListener("pointerdown", event => {
   if (event.button !== 0 && event.pointerType === "mouse") return;
   event.preventDefault();
@@ -559,6 +1020,19 @@ el.canvas.addEventListener("pointerdown", event => {
     return;
   }
   if (tool === "select") {
+    if (selectedIndex !== null && isImageResizeHandle(activeNote().elements[selectedIndex], point)) {
+      const image = activeNote().elements[selectedIndex];
+      gesture = {
+        type: "resize",
+        index: selectedIndex,
+        startX: point.x,
+        startY: point.y,
+        width: image.width,
+        height: image.height,
+        changed: false
+      };
+      return;
+    }
     selectedIndex = findElementAt(point);
     if (selectedIndex !== null) gesture = { type: "move", index: selectedIndex, last: point, moved: false };
     renderCanvas();
@@ -611,6 +1085,16 @@ el.canvas.addEventListener("pointermove", event => {
       moveElement(activeNote().elements[gesture.index], dx, dy);
       gesture.last = point;
     }
+  } else if (gesture.type === "resize") {
+    const image = activeNote().elements[gesture.index];
+    const width = Math.max(32, gesture.width + point.x - gesture.startX);
+    const height = Math.max(32, gesture.height + point.y - gesture.startY);
+    if (!gesture.changed && (width !== image.width || height !== image.height)) {
+      pushUndo();
+      gesture.changed = true;
+    }
+    image.width = width;
+    image.height = height;
   } else if (gesture.type === "shape") {
     draft.x2 = point.x;
     draft.y2 = point.y;
@@ -628,6 +1112,8 @@ function finishGesture(event) {
     updateNote();
   } else if (gesture.type === "move" && gesture.moved) {
     updateNote();
+  } else if (gesture.type === "resize" && gesture.changed) {
+    updateNote();
   }
   gesture = null;
   el.canvas.classList.remove("is-panning");
@@ -635,6 +1121,17 @@ function finishGesture(event) {
 }
 el.canvas.addEventListener("pointerup", finishGesture);
 el.canvas.addEventListener("pointercancel", finishGesture);
+el.canvas.addEventListener("dblclick", event => {
+  const point = pointFromEvent(event);
+  const elements = activeNote().elements;
+  for (let index = elements.length - 1; index >= 0; index--) {
+    const element = elements[index];
+    if (element.type === "formula" && elementContainsPoint(element, point, 10 / zoom)) {
+      openFormulaEditor(element, index);
+      return;
+    }
+  }
+});
 el.canvas.addEventListener("wheel", event => {
   event.preventDefault();
   zoomAt(zoom * (event.deltaY < 0 ? 1.1 : .9), event.clientX, event.clientY);
@@ -720,11 +1217,215 @@ document.querySelector("#textForm").addEventListener("submit", event => {
   textPoint = null;
 });
 
-function exportPng() {
+document.querySelector("#btnAddFormula").addEventListener("click", () => openFormulaEditor(null));
+document.querySelector("#btnCancelFormula").addEventListener("click", () => {
+  document.querySelector("#formulaDialog").close();
+  formulaEditIndex = null;
+});
+document.querySelector("#formulaInput").addEventListener("input", updateFormulaPreview);
+document.querySelector("#formulaForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const latex = document.querySelector("#formulaInput").value.trim();
+  const error = document.querySelector("#formulaError");
+  error.textContent = "";
+  try {
+    await window.MathJax.startup.promise;
+    const rendered = await window.MathJax.tex2svgPromise(latex, { display: true });
+    const preview = document.querySelector("#formulaPreview");
+    preview.replaceChildren(rendered);
+    const svg = rendered.querySelector("svg");
+    if (!svg) throw new Error("Could not render this formula.");
+    const bounds = svg.getBoundingClientRect();
+    const note = activeNote();
+    pushUndo();
+    let formula;
+    if (formulaEditIndex !== null && note.elements[formulaEditIndex]?.type === "formula") {
+      formula = note.elements[formulaEditIndex];
+      formula.latex = latex;
+      formula.width = Math.max(50, Math.min(600, bounds.width || formula.width));
+      formula.height = Math.max(24, Math.min(300, bounds.height || formula.height));
+      const cached = formulaCache.get(formula.id);
+      if (cached?.url) URL.revokeObjectURL(cached.url);
+      formulaCache.delete(formula.id);
+    } else {
+      const point = canvasCenterPoint();
+      formula = {
+        type: "formula",
+        id: crypto.randomUUID(),
+        latex,
+        x: point.x,
+        y: point.y,
+        width: Math.max(50, Math.min(600, bounds.width || 160)),
+        height: Math.max(24, Math.min(300, bounds.height || 48))
+      };
+      note.elements.push(formula);
+    }
+    selectedIndex = note.elements.indexOf(formula);
+    formulaEditIndex = null;
+    updateNote();
+    renderCanvas();
+    preloadVisibleMedia(note);
+    document.querySelector("#formulaDialog").close();
+  } catch (renderError) {
+    error.textContent = renderError.message || "Could not render this formula.";
+  }
+});
+
+document.querySelector("#btnAddGraph").addEventListener("click", () => {
+  document.querySelector("#graphError").textContent = "";
+  document.querySelector("#graphDialog").showModal();
+});
+document.querySelector("#btnCancelGraph").addEventListener("click", () => {
+  document.querySelector("#graphDialog").close();
+});
+document.querySelector("#graphType").addEventListener("change", event => {
+  const type = event.target.value;
+  document.querySelector("#cartesianFields").hidden = type !== "cartesian";
+  document.querySelector("#parametricFields").hidden = type !== "parametric";
+  document.querySelector("#polarFields").hidden = type !== "polar";
+  document.querySelector("#graphFx").required = type === "cartesian";
+  document.querySelector("#graphXt").required = type === "parametric";
+  document.querySelector("#graphYt").required = type === "parametric";
+  document.querySelector("#graphRTheta").required = type === "polar";
+  document.querySelector("#graphDomainLabel").textContent =
+    type === "cartesian" ? "x range" : type === "parametric" ? "t range" : "θ range";
+  document.querySelector("#graphYMinLabel").textContent = type === "cartesian" ? "y minimum" : "coordinate minimum";
+  document.querySelector("#graphYMaxLabel").textContent = type === "cartesian" ? "y maximum" : "coordinate maximum";
+});
+document.querySelector("#graphForm").addEventListener("submit", event => {
+  event.preventDefault();
+  const error = document.querySelector("#graphError");
+  error.textContent = "";
+  try {
+    const graph = buildGraphElement();
+    pushUndo();
+    activeNote().elements.push(graph);
+    selectedIndex = activeNote().elements.length - 1;
+    updateNote();
+    renderCanvas();
+    document.querySelector("#graphDialog").close();
+    showToast("Graph added to canvas");
+  } catch (graphError) {
+    error.textContent = graphError.message || "Could not plot this expression.";
+  }
+});
+
+document.querySelector("#btnInsertImage").addEventListener("click", () => {
+  document.querySelector("#imageInput").click();
+});
+document.querySelector("#imageInput").addEventListener("change", async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  let mediaId;
+  try {
+    if (!file.type.startsWith("image/") || file.type === "image/svg+xml") {
+      throw new Error("Choose a PNG, JPEG, GIF, WebP, or other raster image.");
+    }
+    if (file.size > 20 * 1024 * 1024) throw new Error("Images must be 20 MB or smaller.");
+    mediaId = crypto.randomUUID();
+    await window.ScribbleMedia.put(mediaId, file);
+    const preview = new Image();
+    const url = URL.createObjectURL(file);
+    await new Promise((resolve, reject) => {
+      preview.onload = resolve;
+      preview.onerror = () => reject(new Error("This image could not be decoded."));
+      preview.src = url;
+    });
+    URL.revokeObjectURL(url);
+    const scale = Math.min(1, 700 / preview.naturalWidth, 520 / preview.naturalHeight);
+    const point = canvasCenterPoint();
+    const image = {
+      type: "image",
+      mediaId,
+      x: point.x - preview.naturalWidth * scale / 2,
+      y: point.y - preview.naturalHeight * scale / 2,
+      width: preview.naturalWidth * scale,
+      height: preview.naturalHeight * scale
+    };
+    pushUndo();
+    activeNote().elements.push(image);
+    selectedIndex = activeNote().elements.length - 1;
+    updateNote();
+    renderCanvas();
+    preloadVisibleMedia(activeNote());
+    showToast("Image added · drag to move, use the corner to resize");
+  } catch (error) {
+    if (mediaId) await window.ScribbleMedia.delete(mediaId).catch(storageError =>
+      console.error("Could not remove a failed image import.", storageError));
+    console.error("Could not insert image.", error);
+    showToast(error.message || "Could not insert this image.");
+  }
+  event.target.value = "";
+});
+
+document.querySelector("#btnOpenPdf").addEventListener("click", () => {
+  document.querySelector("#pdfInput").click();
+});
+document.querySelector("#pdfInput").addEventListener("change", async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  const mediaId = crypto.randomUUID();
+  let importedNote = null;
+  try {
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      throw new Error("Choose a PDF document.");
+    }
+    if (file.size > 100 * 1024 * 1024) throw new Error("PDF files must be 100 MB or smaller.");
+    await window.ScribbleMedia.put(mediaId, file);
+    const pdfDocument = await getPdfDocument(mediaId);
+    if (!pdfDocument.numPages || pdfDocument.numPages > 2000) {
+      throw new Error("This PDF must contain between 1 and 2,000 pages.");
+    }
+    importedNote = makeNote(file.name.replace(/\.pdf$/i, "") || "PDF notes");
+    importedNote.mode = "a4";
+    importedNote.pdf = { mediaId, pageCount: pdfDocument.numPages, currentPage: 1, pageSizes: [] };
+    importedNote.pdfPages = { 1: [] };
+    notes.unshift(importedNote);
+    setActiveNote(importedNote.id);
+    await ensurePdfPage(importedNote);
+    renderCanvas();
+    scheduleSave();
+    showToast(`Opened PDF · ${pdfDocument.numPages} ${pdfDocument.numPages === 1 ? "page" : "pages"}`);
+  } catch (error) {
+    await window.ScribbleMedia.delete(mediaId).catch(storageError =>
+      console.error("Could not remove a failed PDF import.", storageError));
+    pdfDocumentCache.delete(mediaId);
+    if (importedNote) {
+      notes = notes.filter(note => note !== importedNote);
+      if (activeId === importedNote.id) setActiveNote(notes[0].id);
+      scheduleSave();
+    }
+    console.error("Could not open PDF.", error);
+    showToast(error.message || "Could not open this PDF.");
+  }
+  event.target.value = "";
+});
+document.querySelector("#btnPdfPrevious").addEventListener("click", () => {
   const note = activeNote();
+  if (note?.pdf && note.pdf.currentPage > 1) addPdfPage(note, note.pdf.currentPage - 1);
+});
+document.querySelector("#btnPdfNext").addEventListener("click", () => {
+  const note = activeNote();
+  if (note?.pdf && note.pdf.currentPage < note.pdf.pageCount) addPdfPage(note, note.pdf.currentPage + 1);
+});
+
+async function loadNoteAssets(note) {
+  const pending = [];
+  if (note.pdf) pending.push(ensurePdfPage(note));
+  note.elements.forEach(element => {
+    if (element.type === "image") pending.push(ensureImage(element));
+    if (element.type === "formula") pending.push(ensureFormula(element));
+  });
+  await Promise.all(pending);
+}
+
+async function exportPng() {
+  const note = activeNote();
+  await loadNoteAssets(note);
   const out = document.createElement("canvas");
-  const width = note.mode === "a4" ? 794 : Math.max(1200, el.canvas.clientWidth);
-  const height = note.mode === "a4" ? 1123 : Math.max(800, el.canvas.clientHeight);
+  const pageSize = getPageSize(note);
+  const width = note.mode === "a4" ? pageSize.width : Math.max(1200, el.canvas.clientWidth);
+  const height = note.mode === "a4" ? pageSize.height : Math.max(800, el.canvas.clientHeight);
   const scale = note.mode === "a4" ? 1 : Math.min(1, 1600 / Math.max(width, height));
   out.width = Math.round(width * scale);
   out.height = Math.round(height * scale);
@@ -733,12 +1434,22 @@ function exportPng() {
   outCtx.fillRect(0, 0, out.width, out.height);
   outCtx.save();
   if (note.mode === "a4") {
+    if (note.pdf) {
+      const page = await ensurePdfPage(note);
+      outCtx.drawImage(page, 0, 0, out.width, out.height);
+    }
     note.elements.forEach(element => drawElement(element, outCtx));
   } else {
     const points = [];
     note.elements.forEach(element => {
       if (element.type === "stroke") points.push(...element.points);
       else if (element.type === "text") points.push({ x: element.x, y: element.y });
+      else if (["image", "formula", "graph"].includes(element.type)) {
+        points.push(
+          { x: element.x, y: element.y },
+          { x: element.x + element.width, y: element.y + element.height }
+        );
+      }
       else points.push({ x: element.x1, y: element.y1 }, { x: element.x2, y: element.y2 });
     });
     const minX = points.length ? Math.min(...points.map(p => p.x)) : 0;
@@ -753,42 +1464,133 @@ function exportPng() {
     note.elements.forEach(element => drawElement(element, outCtx));
   }
   outCtx.restore();
-  out.toBlob(blob => {
-    if (!blob) return showToast("Could not export this note.");
+  const blob = await new Promise(resolve => out.toBlob(resolve, "image/png"));
+  if (!blob) throw new Error("Could not export this note.");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = `${(note.title || "note").replace(/[<>:"/\\|?*]+/g, "-")}.png`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     showToast("Canvas exported as PNG");
+}
+document.querySelector("#btnExport").addEventListener("click", () => {
+  exportPng().catch(error => {
+    console.error("Could not export this note.", error);
+    showToast(error.message || "Could not export this note.");
+  });
+});
+
+function getReferencedMediaIds(noteList) {
+  const ids = new Set();
+  noteList.forEach(note => {
+    if (note.pdf?.mediaId) ids.add(note.pdf.mediaId);
+    note.elements.forEach(element => {
+      if (element.type === "image") ids.add(element.mediaId);
+    });
+    Object.values(note.pdfPages || {}).forEach(elements => elements.forEach(element => {
+      if (element.type === "image") ids.add(element.mediaId);
+    }));
+  });
+  return ids;
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error("Could not read a media attachment."));
+    reader.readAsDataURL(blob);
   });
 }
-document.querySelector("#btnExport").addEventListener("click", exportPng);
 
-document.querySelector("#btnBackup").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify(notes, null, 2)], { type: "application/json" });
+function dataUrlToBlob(dataUrl) {
+  const match = /^data:([^;,]+);base64,([A-Za-z0-9+/=\r\n]+)$/.exec(dataUrl);
+  if (!match) throw new Error("A backup contains an invalid media attachment.");
+  const binary = atob(match[2].replace(/\s/g, ""));
+  if (binary.length > 100 * 1024 * 1024) throw new Error("A backup attachment exceeds 100 MB.");
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return new Blob([bytes], { type: match[1] });
+}
+
+document.querySelector("#btnBackup").addEventListener("click", async () => {
+  try {
+    syncPdfPage();
+    const media = [];
+    for (const id of getReferencedMediaIds(notes)) {
+      const blob = await window.ScribbleMedia.get(id);
+      if (!blob) throw new Error("A PDF or image is missing from this browser's media storage.");
+      media.push({ id, dataUrl: await blobToDataUrl(blob) });
+    }
+    const backup = { format: "scribble-backup", version: 2, notes, media };
+    const blob = new Blob([JSON.stringify(backup)], { type: "application/json" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = "scribble-backup.json";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   showToast("Notes backup downloaded");
+  } catch (error) {
+    console.error("Backup failed.", error);
+    showToast(error.message || "Could not create a notes backup.");
+  }
 });
 document.querySelector("#btnImport").addEventListener("click", () => document.querySelector("#importInput").click());
 document.querySelector("#importInput").addEventListener("change", async event => {
   const file = event.target.files?.[0];
   if (!file) return;
+  const storedMedia = [];
   try {
     const data = JSON.parse(await file.text());
-    const imported = Array.isArray(data) ? data : [data];
-    if (!imported.length || !imported.every(isValidNote)) {
+    const isBundle = data && data.format === "scribble-backup" && data.version === 2;
+    const imported = isBundle ? data.notes : Array.isArray(data) ? data : [data];
+    if (!Array.isArray(imported) || !imported.length || !imported.every(isValidNote)) {
       throw new Error("This file is not a valid Scribble notes backup.");
     }
-    notes.unshift(...imported.map(note => ({ ...note, id: crypto.randomUUID(), updatedAt: Date.now() })));
+    const mediaMap = new Map();
+    if (isBundle) {
+      if (!Array.isArray(data.media)) throw new Error("This backup has an invalid media list.");
+      for (const attachment of data.media) {
+        if (!attachment || typeof attachment.id !== "string" || typeof attachment.dataUrl !== "string" ||
+            mediaMap.has(attachment.id)) {
+          throw new Error("This backup has an invalid media attachment.");
+        }
+        const blob = dataUrlToBlob(attachment.dataUrl);
+        if (!(blob.type.startsWith("image/") && blob.type !== "image/svg+xml") &&
+            blob.type !== "application/pdf") {
+          throw new Error("This backup contains an unsupported attachment type.");
+        }
+        const id = crypto.randomUUID();
+        await window.ScribbleMedia.put(id, blob);
+        storedMedia.push(id);
+        mediaMap.set(attachment.id, id);
+      }
+    }
+    const requiredMedia = getReferencedMediaIds(imported);
+    for (const id of requiredMedia) {
+      if (!mediaMap.has(id)) throw new Error("This backup is missing a PDF or image attachment.");
+    }
+    const clonedNotes = imported.map(note => {
+      const clone = JSON.parse(JSON.stringify(note));
+      clone.id = crypto.randomUUID();
+      clone.updatedAt = Date.now();
+      if (clone.pdf) clone.pdf.mediaId = mediaMap.get(clone.pdf.mediaId);
+      const remapElements = elements => elements.forEach(element => {
+        if (element.type === "image") element.mediaId = mediaMap.get(element.mediaId);
+        if (element.type === "formula") element.id = crypto.randomUUID();
+      });
+      remapElements(clone.elements);
+      Object.values(clone.pdfPages || {}).forEach(remapElements);
+      return clone;
+    });
+    notes.unshift(...clonedNotes);
     scheduleSave();
     setActiveNote(notes[0].id);
+    preloadVisibleMedia(activeNote());
     showToast(`Imported ${imported.length} ${imported.length === 1 ? "note" : "notes"}`);
   } catch (error) {
+    await Promise.all(storedMedia.map(id => window.ScribbleMedia.delete(id).catch(storageError =>
+      console.error("Could not remove a failed backup attachment.", storageError))));
     console.error("Import failed.", error);
     showToast(error.message || "Could not import that file.");
   }
@@ -827,4 +1629,5 @@ el.title.value = activeNote().title;
 renderNotes();
 updateHistoryButtons();
 resizeCanvas();
+preloadVisibleMedia(activeNote());
 new ResizeObserver(resizeCanvas).observe(el.wrap);

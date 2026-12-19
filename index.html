@@ -72,6 +72,12 @@
         <span class="toolbar-divider"></span>
         <label class="color-control" title="Ink color · C next color, Shift+C previous color"><span class="toolbar-label">INK</span><input id="colorInput" type="color" value="#27334a" aria-label="Ink color" /></label>
         <label class="size-control" title="Stroke size · [ thinner, ] thicker"><span class="toolbar-label">SIZE</span><input id="sizeInput" type="range" min="1" max="28" value="4" /><output id="sizeValue">4</output></label>
+        <span class="toolbar-divider"></span>
+        <span class="toolbar-label">INSERT</span>
+        <button class="btn geometry-btn" id="btnOpenPdf" title="Open a multi-page PDF">PDF</button>
+        <button class="btn geometry-btn" id="btnInsertImage" title="Insert an image">Image</button>
+        <button class="btn geometry-btn" id="btnAddFormula" title="Insert a LaTeX formula">ƒx</button>
+        <button class="btn geometry-btn" id="btnAddGraph" title="Plot a function">Graph</button>
         <span class="toolbar-spacer"></span>
         <button class="btn mode-badge" id="btnMode" title="Switch canvas mode">Infinite <span>⌄</span></button>
         <button class="btn icon-btn" id="btnGrid" title="Toggle canvas grid" aria-label="Toggle grid">
@@ -88,8 +94,10 @@
           <button class="btn btn-primary" id="btnNewNoteAlt">＋ Create note</button>
           <button class="btn btn-surface" id="btnBackup" title="Download a backup of all notes">Backup</button>
           <button class="btn btn-surface" id="btnImport" title="Import a notes backup">Import</button>
-          <input id="importInput" type="file" accept="application/json,.json" hidden />
         </div>
+        <input id="importInput" type="file" accept="application/json,.json" hidden />
+        <input id="pdfInput" type="file" accept="application/pdf,.pdf" hidden />
+        <input id="imageInput" type="file" accept="image/*" hidden />
         <div class="notes-list" id="notesList"></div>
         <div class="sidebar-footer">
           <button class="btn btn-surface mobile-theme-btn" id="btnThemeSidebar">
@@ -105,6 +113,11 @@
         <div class="canvas-wrap" id="canvasWrap">
           <canvas id="noteCanvas" aria-label="Drawing canvas"></canvas>
           <div class="canvas-hint" id="canvasHint"><span>✳</span><b>Start with a scribble</b><small>A fresh page for whatever is on your mind</small></div>
+        </div>
+        <div class="pdf-page-controls" id="pdfPageControls" hidden>
+          <button class="btn icon-btn" id="btnPdfPrevious" aria-label="Previous PDF page">‹</button>
+          <span id="pdfPageLabel">Page 1 of 1</span>
+          <button class="btn icon-btn" id="btnPdfNext" aria-label="Next PDF page">›</button>
         </div>
         <div class="zoom-controls">
           <button class="btn icon-btn" id="btnZoomOut" aria-label="Zoom out">−</button>
@@ -131,7 +144,56 @@
         <button class="btn btn-primary" type="submit">Add to canvas</button>
       </form>
     </dialog>
+    <dialog id="formulaDialog" class="feature-dialog">
+      <form id="formulaForm">
+        <div class="dialog-heading"><div><p class="eyebrow">MATH TOOL</p><h2>LaTeX formula</h2></div><button type="button" class="btn icon-btn" id="btnCancelFormula" aria-label="Close">×</button></div>
+        <label class="field-label" for="formulaInput">LaTeX</label>
+        <textarea id="formulaInput" placeholder="For example: \frac{-b \pm \sqrt{b^2-4ac}}{2a}" rows="3" maxlength="2000" required></textarea>
+        <div class="formula-preview" id="formulaPreview" aria-label="Formula preview"></div>
+        <p class="dialog-error" id="formulaError" role="status"></p>
+        <button class="btn btn-primary" type="submit" id="formulaSubmit">Insert formula</button>
+      </form>
+    </dialog>
+    <dialog id="graphDialog" class="feature-dialog">
+      <form id="graphForm">
+        <div class="dialog-heading"><div><p class="eyebrow">GRAPH TOOL</p><h2>Plot a function</h2></div><button type="button" class="btn icon-btn" id="btnCancelGraph" aria-label="Close">×</button></div>
+        <label class="field-label" for="graphType">Graph type</label>
+        <select id="graphType">
+          <option value="cartesian">Cartesian: y = f(x)</option>
+          <option value="parametric">Parametric: x(t), y(t)</option>
+          <option value="polar">Polar: r(θ)</option>
+        </select>
+        <div id="cartesianFields">
+          <label class="field-label" for="graphFx">f(x)</label>
+          <input id="graphFx" value="sin(x)" maxlength="300" required />
+        </div>
+        <div id="parametricFields" hidden>
+          <label class="field-label" for="graphXt">x(t)</label>
+          <input id="graphXt" value="cos(t)" maxlength="300" />
+          <label class="field-label" for="graphYt">y(t)</label>
+          <input id="graphYt" value="sin(t)" maxlength="300" />
+        </div>
+        <div id="polarFields" hidden>
+          <label class="field-label" for="graphRTheta">r(θ)</label>
+          <input id="graphRTheta" value="1" maxlength="300" />
+        </div>
+        <div class="graph-ranges">
+          <label><span class="field-label" id="graphDomainLabel">x range</span><input id="graphMin" type="number" value="-10" step="any" required /></label>
+          <label><span class="field-label">to</span><input id="graphMax" type="number" value="10" step="any" required /></label>
+          <label><span class="field-label" id="graphYMinLabel">y minimum</span><input id="graphYMin" type="number" value="-10" step="any" required /></label>
+          <label><span class="field-label" id="graphYMaxLabel">y maximum</span><input id="graphYMax" type="number" value="10" step="any" required /></label>
+        </div>
+        <p class="dialog-error" id="graphError" role="status"></p>
+        <button class="btn btn-primary" type="submit" id="graphSubmit">Insert graph</button>
+      </form>
+    </dialog>
     <div id="toast" class="toast" role="status"></div>
+    <script>
+      window.MathJax = { startup: { typeset: false }, svg: { fontCache: "local" } };
+    </script>
+    <script src="vendor/mathjax/tex-svg.js"></script>
+    <script src="vendor/engines.js"></script>
+    <script src="media-store.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

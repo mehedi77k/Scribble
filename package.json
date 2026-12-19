@@ -1,0 +1,18 @@
+{
+  "name": "scribble-notebook",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A local-first browser notebook with PDF, image, math, and graph tools.",
+  "scripts": {
+    "build:vendor": "node scripts/build-vendor.js",
+    "check": "node --check app.js"
+  },
+  "dependencies": {
+    "mathjax": "4.1.3",
+    "mathjs": "15.3.0",
+    "pdfjs-dist": "6.5.438"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
