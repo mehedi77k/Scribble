@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f3f5fa" />
+    <title>Scribble — Make space for ideas</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="btn icon-btn" id="btnSidebarToggle" aria-label="Toggle notes sidebar" title="Toggle sidebar (B)">
+            <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM10 5v14"/></svg>
+          </button>
+          <a class="brand" href="#" aria-label="Scribble home">
+            <span class="brand-mark"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M5 19c3-8 5-11 7-10s-2 10 1 10 5-7 8-8 2 4 2 6" /></svg></span>
+            <span class="brand-word">Scribble<span class="brand-period">.</span></span>
+          </a>
+          <span class="header-divider"></span>
+          <input class="note-title-input" id="noteTitleInput" aria-label="Note title" maxlength="60" />
+          <span class="save-state" id="saveState"><i></i> Saved</span>
+        </div>
+        <div class="topbar-center" role="toolbar" aria-label="Drawing tools">
+          <button class="btn icon-btn tool-btn active" data-tool="pen" title="Pen (P)" aria-label="Pen">
+            <svg viewBox="0 0 24 24"><path d="m4 20 4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Z"/><path d="m14.5 7.5 3 3"/></svg>
+          </button>
+          <button class="btn icon-btn tool-btn" data-tool="highlighter" title="Highlighter (H)" aria-label="Highlighter">
+            <svg viewBox="0 0 24 24"><path d="m4 15 9-9 6 6-9 9H4zM12 7l6 6M4 20h15"/></svg>
+          </button>
+          <button class="btn icon-btn tool-btn" data-tool="eraser" title="Eraser (E)" aria-label="Eraser">
+            <svg viewBox="0 0 24 24"><path d="m4 14 9-9a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3l-8 8H8z"/><path d="m9 9 8 8M14 20h6"/></svg>
+          </button>
+          <span class="tool-divider"></span>
+          <button class="btn icon-btn tool-btn" data-tool="select" title="Select / move objects (V)" aria-label="Select">
+            <svg viewBox="0 0 24 24"><path d="m5 3 14 11-7 1-3 6z"/></svg>
+          </button>
+          <button class="btn icon-btn tool-btn" data-tool="pan" title="Pan canvas (Space + drag)" aria-label="Pan canvas">
+            <svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M12 2l-3 3m3-3 3 3M22 12l-3-3m3 3-3 3M12 22l-3-3m3 3 3-3M2 12l3-3m-3 3 3 3"/></svg>
+          </button>
+          <button class="btn icon-btn tool-btn" data-tool="text" title="Add text (T)" aria-label="Add text">
+            <svg viewBox="0 0 24 24"><path d="M4 5h16M12 5v14M8 19h8"/></svg>
+          </button>
+        </div>
+        <div class="topbar-right">
+          <button class="btn icon-btn" id="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo">
+            <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h9a7 7 0 0 1 0 14h-2"/></svg>
+          </button>
+          <button class="btn icon-btn" id="btnRedo" title="Redo (Ctrl+Y)" aria-label="Redo">
+            <svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9h-9a7 7 0 0 0 0 14h2"/></svg>
+          </button>
+          <span class="tool-divider"></span>
+          <button class="btn icon-btn" id="btnTheme" title="Toggle dark mode" aria-label="Toggle dark mode">
+            <svg viewBox="0 0 24 24"><path d="M20.5 15A8.5 8.5 0 0 1 9 3.5 8.5 8.5 0 1 0 20.5 15Z"/></svg>
+          </button>
+          <button class="btn btn-primary export-btn" id="btnExport" title="Export canvas as PNG">
+            <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></svg><span>Export</span>
+          </button>
+        </div>
+      </header>
+
+      <nav class="geometry-toolbar" aria-label="Shapes and canvas">
+        <span class="toolbar-label">DRAW</span>
+        <button class="btn geometry-btn tool-btn" data-tool="line" title="Line">╱ <span>Line</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="arrow" title="Arrow">↗ <span>Arrow</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="rect" title="Rectangle"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1"/></svg><span>Rectangle</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="ellipse" title="Ellipse"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="6"/></svg><span>Ellipse</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="select" title="Select and move objects"><svg viewBox="0 0 24 24"><path d="m5 3 14 11-7 1-3 6z"/></svg><span>Select</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="pan" title="Pan canvas"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M12 2l-3 3m3-3 3 3M22 12l-3-3m3 3-3 3M12 22l-3-3m3 3 3-3M2 12l3-3m-3 3 3 3"/></svg><span>Pan</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="text" title="Add text">T <span>Text</span></button>
+        <span class="toolbar-divider"></span>
+        <label class="color-control" title="Ink color · C next color, Shift+C previous color"><span class="toolbar-label">INK</span><input id="colorInput" type="color" value="#27334a" aria-label="Ink color" /></label>
+        <label class="size-control" title="Stroke size · [ thinner, ] thicker"><span class="toolbar-label">SIZE</span><input id="sizeInput" type="range" min="1" max="28" value="4" /><output id="sizeValue">4</output></label>
+        <span class="toolbar-spacer"></span>
+        <button class="btn mode-badge" id="btnMode" title="Switch canvas mode">Infinite <span>⌄</span></button>
+        <button class="btn icon-btn" id="btnGrid" title="Toggle canvas grid" aria-label="Toggle grid">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/><path d="M4 10h16M4 16h16M10 4v16M16 4v16"/></svg>
+        </button>
+      </nav>
+
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+          <div><p class="eyebrow">YOUR NOTEBOOK</p><h1>Notes <span id="noteCount">0</span></h1></div>
+          <button class="btn icon-btn" id="btnNewNote" title="New note" aria-label="New note">+</button>
+        </div>
+        <div class="sidebar-actions">
+          <button class="btn btn-primary" id="btnNewNoteAlt">＋ Create note</button>
+          <button class="btn btn-surface" id="btnBackup" title="Download a backup of all notes">Backup</button>
+          <button class="btn btn-surface" id="btnImport" title="Import a notes backup">Import</button>
+          <input id="importInput" type="file" accept="application/json,.json" hidden />
+        </div>
+        <div class="notes-list" id="notesList"></div>
+        <div class="sidebar-footer">
+          <button class="btn btn-surface mobile-theme-btn" id="btnThemeSidebar">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15A8.5 8.5 0 0 1 9 3.5 8.5 8.5 0 1 0 20.5 15Z"/></svg>
+            Toggle dark mode
+          </button>
+          <span class="storage-indicator"><i></i> Saved on this device</span>
+          <span class="version-label">SCRIBBLE · YOUR CANVAS</span>
+        </div>
+      </aside>
+
+      <main class="workspace" id="workspace">
+        <div class="canvas-wrap" id="canvasWrap">
+          <canvas id="noteCanvas" aria-label="Drawing canvas"></canvas>
+          <div class="canvas-hint" id="canvasHint"><span>✳</span><b>Start with a scribble</b><small>A fresh page for whatever is on your mind</small></div>
+        </div>
+        <div class="zoom-controls">
+          <button class="btn icon-btn" id="btnZoomOut" aria-label="Zoom out">−</button>
+          <span id="zoomLabel">100%</span>
+          <button class="btn icon-btn" id="btnZoomIn" aria-label="Zoom in">+</button>
+          <span class="zoom-divider"></span>
+          <button class="btn reset-btn" id="btnZoomReset">Reset</button>
+        </div>
+        <div class="tool-hint" id="toolHint">Pen · draw on the canvas</div>
+      </main>
+    </div>
+
+    <dialog id="modeDialog" class="mode-dialog">
+      <form method="dialog">
+        <div class="dialog-heading"><div><p class="eyebrow">CANVAS SETTINGS</p><h2>Choose your canvas</h2></div><button class="btn icon-btn" aria-label="Close">×</button></div>
+        <button class="mode-option" value="infinite"><span class="mode-preview infinite-preview">∞</span><span><b>Infinite canvas</b><small>A boundless space to think and create</small></span><span class="mode-check">✓</span></button>
+        <button class="mode-option" value="a4"><span class="mode-preview page-preview"></span><span><b>A4 page</b><small>A familiar page for focused notes</small></span><span class="mode-check">✓</span></button>
+      </form>
+    </dialog>
+    <dialog id="textDialog" class="text-dialog">
+      <form id="textForm">
+        <div class="dialog-heading"><div><p class="eyebrow">ADD TO CANVAS</p><h2>Text note</h2></div><button type="button" class="btn icon-btn" id="btnCancelText">×</button></div>
+        <textarea id="canvasText" placeholder="Write something..." rows="4" maxlength="500" required></textarea>
+        <button class="btn btn-primary" type="submit">Add to canvas</button>
+      </form>
+    </dialog>
+    <div id="toast" class="toast" role="status"></div>
+    <script src="app.js"></script>
+  </body>
+</html>
