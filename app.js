@@ -7,6 +7,7 @@ const LEGACY_GRID_KEY = "goat-note-grid";
 const SNAPPING_KEY = "scribble-snapping-v1";
 const DEFAULT_INK = "#27334a";
 const SHORTCUT_COLORS = [DEFAULT_INK, "#2563eb", "#0f766e", "#7c3aed", "#db2777", "#ea580c", "#dc2626"];
+const PEN_PRESETS = { fine: 2, regular: 4, bold: 8, marker: 14 };
 
 const makeNote = (title = "Untitled note") => ({
   id: crypto.randomUUID(),
@@ -19,6 +20,15 @@ const makeNote = (title = "Untitled note") => ({
 function isValidElement(element) {
   if (!element || typeof element !== "object") return false;
   if (element.color !== undefined && typeof element.color !== "string") return false;
+  if (element.fillColor !== undefined && typeof element.fillColor !== "string") return false;
+  if (element.transform !== undefined && (!Array.isArray(element.transform) ||
+      element.transform.length !== 4 || !element.transform.every(Number.isFinite) ||
+      Math.abs(Math.abs(element.transform[0] * element.transform[3] -
+        element.transform[1] * element.transform[2]) - 1) > 1e-8 ||
+      Math.abs(element.transform[0] ** 2 + element.transform[1] ** 2 - 1) > 1e-8 ||
+      Math.abs(element.transform[2] ** 2 + element.transform[3] ** 2 - 1) > 1e-8 ||
+      Math.abs(element.transform[0] * element.transform[2] +
+        element.transform[1] * element.transform[3]) > 1e-8)) return false;
   if (element.width !== undefined && (!Number.isFinite(element.width) || element.width <= 0)) return false;
   if (element.alpha !== undefined && (!Number.isFinite(element.alpha) || element.alpha < 0 || element.alpha > 1)) return false;
 
@@ -68,7 +78,10 @@ function isValidElement(element) {
       element.yMax > element.yMin && Array.isArray(element.paths) && element.paths.length <= 501 &&
       element.paths.reduce((count, path) => count + (Array.isArray(path) ? path.length : 0), 0) <= 501 &&
       element.paths.every(path => Array.isArray(path) &&
-        path.length <= 1000 && path.every(point => point && Number.isFinite(point.x) && Number.isFinite(point.y)));
+        path.length <= 1000 && path.every(point => point && Number.isFinite(point.x) && Number.isFinite(point.y))) &&
+      (element.samples === undefined || (Array.isArray(element.samples) && element.samples.length <= 21 &&
+        element.samples.every(sample => sample && typeof sample.variable === "number" &&
+          Number.isFinite(sample.variable) && Number.isFinite(sample.x) && Number.isFinite(sample.y))));
   }
   return false;
 }
@@ -161,6 +174,8 @@ const el = {
   hint: document.querySelector("#canvasHint"),
   color: document.querySelector("#colorInput"),
   size: document.querySelector("#sizeInput"),
+  preset: document.querySelector("#penPreset"),
+  transformControls: document.querySelector("#selectionTransformControls"),
   sizeValue: document.querySelector("#sizeValue"),
   zoomLabel: document.querySelector("#zoomLabel"),
   toolHint: document.querySelector("#toolHint"),
@@ -347,6 +362,20 @@ function setStrokeSize(size) {
   el.size.value = strokeSize;
   el.sizeValue.value = strokeSize;
   el.sizeValue.textContent = strokeSize;
+  if (el.preset) {
+    const matchingPreset = Object.keys(PEN_PRESETS).find(name => PEN_PRESETS[name] === strokeSize);
+    el.preset.value = matchingPreset || "custom";
+  }
+}
+
+function applyPenPreset(name) {
+  if (name === "custom") return;
+  const size = PEN_PRESETS[name];
+  if (size === undefined) {
+    showToast("Choose a valid pen preset.");
+    return;
+  }
+  setStrokeSize(size);
 }
 
 function cycleInkColor(direction) {
@@ -548,6 +577,7 @@ function renderCanvas() {
   el.hint.classList.toggle("hidden", note.elements.length > 0);
   el.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
   updatePdfControls(note);
+  updateSelectionTransformControls();
 }
 
 function drawLaserTrails() {
@@ -607,6 +637,14 @@ function drawGrid(width, height) {
 
 function drawElement(element, target = ctx) {
   target.save();
+  if (element.transform) {
+    const bounds = getBaseElementBounds(element);
+    const centerX = bounds.x + bounds.width / 2;
+    const centerY = bounds.y + bounds.height / 2;
+    target.translate(centerX, centerY);
+    target.transform(...element.transform, 0, 0);
+    target.translate(-centerX, -centerY);
+  }
   target.lineCap = "round";
   target.lineJoin = "round";
   target.strokeStyle = element.color || DEFAULT_INK;
@@ -621,6 +659,13 @@ function drawElement(element, target = ctx) {
       target.lineTo(p.x, p.y);
     }
     if (element.points.length === 1) target.lineTo(element.points[0].x + .1, element.points[0].y + .1);
+    if (element.fillColor && element.points.length > 2 &&
+        Math.hypot(element.points[0].x - element.points[element.points.length - 1].x,
+          element.points[0].y - element.points[element.points.length - 1].y) <= Math.max(6, (element.width || 3) * 2)) {
+      target.closePath();
+      target.fillStyle = element.fillColor;
+      target.fill();
+    }
     target.stroke();
   } else if (element.type === "line" || element.type === "arrow" || element.type === "ruler") {
     target.beginPath();
@@ -642,6 +687,10 @@ function drawElement(element, target = ctx) {
     const radius = Math.hypot(element.x2 - element.x1, element.y2 - element.y1);
     target.beginPath();
     target.arc(element.x1, element.y1, radius, 0, Math.PI * 2);
+    if (element.fillColor) {
+      target.fillStyle = element.fillColor;
+      target.fill();
+    }
     target.stroke();
     target.beginPath();
     target.arc(element.x1, element.y1, Math.max(2, element.width), 0, Math.PI * 2);
@@ -652,6 +701,10 @@ function drawElement(element, target = ctx) {
     target.moveTo(vertices[0].x, vertices[0].y);
     vertices.slice(1).forEach(point => target.lineTo(point.x, point.y));
     target.closePath();
+    if (element.fillColor) {
+      target.fillStyle = element.fillColor;
+      target.fill();
+    }
     target.stroke();
   } else if (element.type === "dimension-length" || element.type === "dimension-radius") {
     drawDimensionLine(element, target);
@@ -681,12 +734,20 @@ function drawElement(element, target = ctx) {
       element.y + Math.sin(labelAngle) * (arcRadius + 16)
     );
   } else if (element.type === "rect") {
+    if (element.fillColor) {
+      target.fillStyle = element.fillColor;
+      target.fillRect(element.x1, element.y1, element.x2 - element.x1, element.y2 - element.y1);
+    }
     target.strokeRect(element.x1, element.y1, element.x2 - element.x1, element.y2 - element.y1);
   } else if (element.type === "ellipse") {
     const x = (element.x1 + element.x2) / 2;
     const y = (element.y1 + element.y2) / 2;
     target.beginPath();
     target.ellipse(x, y, Math.max(1, Math.abs(element.x2 - element.x1) / 2), Math.max(1, Math.abs(element.y2 - element.y1) / 2), 0, 0, Math.PI * 2);
+    if (element.fillColor) {
+      target.fillStyle = element.fillColor;
+      target.fill();
+    }
     target.stroke();
   } else if (element.type === "text") {
     target.globalAlpha = 1;
@@ -849,6 +910,7 @@ function getPolygonVertices(element) {
 
 function drawGraph(element, target) {
   const { x, y, width, height, domainMin, domainMax, yMin, yMax } = element;
+  const plotWidth = element.plotWidth || width;
   const xMin = element.graphType === "cartesian" ? domainMin : yMin;
   const xMax = element.graphType === "cartesian" ? domainMax : yMax;
   const color = element.color || DEFAULT_INK;
@@ -866,20 +928,20 @@ function drawGraph(element, target) {
   target.textBaseline = "top";
   const divisions = 10;
   for (let index = 0; index <= divisions; index++) {
-    const gridX = width * index / divisions;
+    const gridX = plotWidth * index / divisions;
     const gridY = height * index / divisions;
     target.strokeStyle = "rgba(100,116,139,.18)";
     target.beginPath();
-    target.moveTo(gridX, 0);
+    target.moveTo(gridX, 20);
     target.lineTo(gridX, height);
-    target.moveTo(0, gridY);
-    target.lineTo(width, gridY);
+    target.moveTo(0, Math.max(20, gridY));
+    target.lineTo(plotWidth, Math.max(20, gridY));
     target.stroke();
     const xValue = xMin + (xMax - xMin) * index / divisions;
     target.fillText(Number(xValue.toPrecision(3)).toString(), gridX, height - 14);
   }
   const zeroX = xMin <= 0 && xMax >= 0
-    ? width * -xMin / (xMax - xMin)
+    ? plotWidth * -xMin / (xMax - xMin)
     : null;
   const zeroY = yMin <= 0 && yMax >= 0
     ? height * yMax / (yMax - yMin)
@@ -888,12 +950,12 @@ function drawGraph(element, target) {
   target.lineWidth = 1.5;
   target.beginPath();
   if (zeroX !== null) {
-    target.moveTo(zeroX, 0);
+    target.moveTo(zeroX, 20);
     target.lineTo(zeroX, height);
   }
   if (zeroY !== null) {
     target.moveTo(0, zeroY);
-    target.lineTo(width, zeroY);
+    target.lineTo(plotWidth, zeroY);
   }
   target.stroke();
   target.strokeStyle = color;
@@ -902,7 +964,7 @@ function drawGraph(element, target) {
   target.lineJoin = "round";
   target.save();
   target.beginPath();
-  target.rect(0, 0, width, height);
+  target.rect(0, 20, plotWidth, height - 20);
   target.clip();
   element.paths.forEach(path => {
     if (!path.length) return;
@@ -912,10 +974,40 @@ function drawGraph(element, target) {
     target.stroke();
   });
   target.restore();
+  const equation = element.graphType === "cartesian"
+    ? `y = ${element.expression}`
+    : element.graphType === "parametric"
+      ? `x(t)=${element.expression}, y(t)=${element.secondExpression}`
+      : `r(theta) = ${element.expression}`;
+  target.font = "11px system-ui, sans-serif";
+  target.textAlign = "left";
+  target.textBaseline = "top";
+  target.fillStyle = "#334155";
+  target.fillText(equation.slice(0, 70), 8, 4);
+  if (Array.isArray(element.samples) && element.samples.length) {
+    const tableX = plotWidth + 14;
+    const rowHeight = 24;
+    target.font = "10px system-ui, sans-serif";
+    target.fillStyle = "#334155";
+    target.fillText(element.graphType === "cartesian" ? "x" : element.graphType === "polar" ? "theta" : "t", tableX, 28);
+    target.fillText("x", tableX + 52, 28);
+    target.fillText("y", tableX + 108, 28);
+    element.samples.forEach((sample, index) => {
+      const rowY = 48 + index * rowHeight;
+      if (rowY + rowHeight > height) return;
+      target.fillStyle = index % 2 ? "#f8fafc" : "#ffffff";
+      target.fillRect(tableX - 4, rowY - 2, width - tableX - 4, rowHeight);
+      target.fillStyle = "#334155";
+      target.textAlign = "left";
+      target.fillText(Number(sample.variable.toPrecision(3)).toString(), tableX, rowY);
+      target.fillText(Number(sample.x.toPrecision(3)).toString(), tableX + 52, rowY);
+      target.fillText(Number(sample.y.toPrecision(3)).toString(), tableX + 108, rowY);
+    });
+  }
   target.restore();
 }
 
-function getElementBounds(element) {
+function getBaseElementBounds(element) {
   if (element.type === "stroke") {
     if (!element.points.length) return { x: 0, y: 0, width: 0, height: 0 };
     const xs = element.points.map(point => point.x);
@@ -978,6 +1070,110 @@ function getElementBounds(element) {
   };
 }
 
+function getElementBounds(element) {
+  const bounds = getBaseElementBounds(element);
+  if (!element.transform) return bounds;
+  const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  const points = [
+    { x: bounds.x, y: bounds.y },
+    { x: bounds.x + bounds.width, y: bounds.y },
+    { x: bounds.x + bounds.width, y: bounds.y + bounds.height },
+    { x: bounds.x, y: bounds.y + bounds.height }
+  ].map(point => transformPoint(point, element.transform, center));
+  const xs = points.map(point => point.x);
+  const ys = points.map(point => point.y);
+  return {
+    x: Math.min(...xs),
+    y: Math.min(...ys),
+    width: Math.max(...xs) - Math.min(...xs),
+    height: Math.max(...ys) - Math.min(...ys)
+  };
+}
+
+function transformPoint(point, matrix, center) {
+  const x = point.x - center.x;
+  const y = point.y - center.y;
+  return {
+    x: center.x + matrix[0] * x + matrix[2] * y,
+    y: center.y + matrix[1] * x + matrix[3] * y
+  };
+}
+
+function bakeElementTransform(element) {
+  if (!element.transform) return;
+  const matrix = element.transform;
+  const center = elementCenter(element);
+  const apply = point => transformPoint(point, matrix, center);
+  if (element.type === "stroke") {
+    element.points = element.points.map(apply);
+  } else if (["line", "arrow", "ruler", "rect", "ellipse", "circle",
+    "dimension-length", "dimension-radius"].includes(element.type)) {
+    const start = apply({ x: element.x1, y: element.y1 });
+    const end = apply({ x: element.x2, y: element.y2 });
+    element.x1 = start.x;
+    element.y1 = start.y;
+    element.x2 = end.x;
+    element.y2 = end.y;
+  } else if (element.type === "polygon") {
+    const vertices = getPolygonVertices(element).map(apply);
+    const origin = apply({ x: element.x, y: element.y });
+    element.x = origin.x;
+    element.y = origin.y;
+    element.radius = Math.hypot(vertices[0].x - origin.x, vertices[0].y - origin.y);
+    element.rotation = Math.atan2(vertices[0].y - origin.y, vertices[0].x - origin.x);
+  } else if (element.type === "angle") {
+    const origin = apply({ x: element.x, y: element.y });
+    const ray = apply({
+      x: element.x + Math.cos(element.angle) * element.radius,
+      y: element.y + Math.sin(element.angle) * element.radius
+    });
+    element.x = origin.x;
+    element.y = origin.y;
+    element.radius = Math.hypot(ray.x - origin.x, ray.y - origin.y);
+    element.angle = Math.atan2(ray.y - origin.y, ray.x - origin.x);
+  } else if (element.type === "dimension-angle") {
+    const origin = apply({ x: element.x, y: element.y });
+    const rays = [element.ray1Angle, element.ray2Angle].map(angle => apply({
+      x: element.x + Math.cos(angle) * element.radius,
+      y: element.y + Math.sin(angle) * element.radius
+    }));
+    element.x = origin.x;
+    element.y = origin.y;
+    element.radius = Math.hypot(rays[0].x - origin.x, rays[0].y - origin.y);
+    const angles = rays.map(ray => Math.atan2(ray.y - origin.y, ray.x - origin.x));
+    [element.ray1Angle, element.ray2Angle] = matrix[0] * matrix[3] - matrix[1] * matrix[2] < 0
+      ? [angles[1], angles[0]]
+      : angles;
+  }
+  delete element.transform;
+}
+
+function inverseTransformPoint(element, point) {
+  if (!element.transform) return point;
+  const bounds = getBaseElementBounds(element);
+  const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  const [a, b, c, d] = element.transform;
+  const determinant = a * d - b * c;
+  const inverse = [d / determinant, -b / determinant, -c / determinant, a / determinant];
+  return transformPoint(point, inverse, center);
+}
+
+function transformVector(vector, matrix) {
+  return {
+    x: matrix[0] * vector.x + matrix[2] * vector.y,
+    y: matrix[1] * vector.x + matrix[3] * vector.y
+  };
+}
+
+function multiplyTransforms(first, second) {
+  return [
+    first[0] * second[0] + first[2] * second[1],
+    first[1] * second[0] + first[3] * second[1],
+    first[0] * second[2] + first[2] * second[3],
+    first[1] * second[2] + first[3] * second[3]
+  ];
+}
+
 function drawSelection(note) {
   const indexes = selectedIndices.length ? selectedIndices : selectedIndex === null ? [] : [selectedIndex];
   const elements = indexes.map(index => note.elements[index]).filter(Boolean);
@@ -995,7 +1191,8 @@ function drawSelection(note) {
   ctx.lineWidth = 1 / zoom;
   ctx.setLineDash([4 / zoom, 3 / zoom]);
   ctx.strokeRect(bounds.x - padding, bounds.y - padding, bounds.width + padding * 2, bounds.height + padding * 2);
-  if (indexes.length === 1 && note.elements[indexes[0]].type === "image") {
+  if (indexes.length === 1 && note.elements[indexes[0]].type === "image" &&
+      !note.elements[indexes[0]].transform) {
     ctx.setLineDash([]);
     ctx.fillStyle = getComputedStyle(document.body).getPropertyValue("--accent").trim();
     ctx.fillRect(bounds.x + bounds.width - 4 / zoom, bounds.y + bounds.height - 4 / zoom, 8 / zoom, 8 / zoom);
@@ -1006,6 +1203,8 @@ function drawSelection(note) {
     ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue("--accent").trim();
     ctx.lineWidth = 1.5 / zoom;
     getEditableNodes(note.elements[indexes[0]]).forEach(node => {
+      node.point = transformPoint(node.point, note.elements[indexes[0]].transform || [1, 0, 0, 1],
+        elementCenter(note.elements[indexes[0]]));
       ctx.beginPath();
       ctx.arc(node.point.x, node.point.y, 5 / zoom, 0, Math.PI * 2);
       ctx.fill();
@@ -1013,6 +1212,44 @@ function drawSelection(note) {
     });
   }
   ctx.restore();
+}
+
+function updateSelectionTransformControls() {
+  const indexes = selectedIndices.length ? selectedIndices : selectedIndex === null ? [] : [selectedIndex];
+  el.transformControls.hidden = !indexes.length || !["select", "lasso"].includes(tool);
+}
+
+function elementCenter(element) {
+  const bounds = getBaseElementBounds(element);
+  return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+}
+
+function transformSelection(operation) {
+  const indexes = selectedIndices.length ? selectedIndices : selectedIndex === null ? [] : [selectedIndex];
+  const elements = indexes.map(index => activeNote().elements[index]).filter(Boolean);
+  if (!elements.length) return;
+  const bounds = elements.map(getElementBounds);
+  const group = {
+    x: Math.min(...bounds.map(box => box.x)),
+    y: Math.min(...bounds.map(box => box.y)),
+    right: Math.max(...bounds.map(box => box.x + box.width)),
+    bottom: Math.max(...bounds.map(box => box.y + box.height))
+  };
+  const center = { x: (group.x + group.right) / 2, y: (group.y + group.bottom) / 2 };
+  const matrix = operation === "rotate-cw" ? [0, 1, -1, 0]
+    : operation === "rotate-ccw" ? [0, -1, 1, 0]
+      : operation === "flip-horizontal" ? [-1, 0, 0, 1]
+        : [1, 0, 0, -1];
+  pushUndo();
+  elements.forEach(element => {
+    const itemBounds = getElementBounds(element);
+    const itemCenter = { x: itemBounds.x + itemBounds.width / 2, y: itemBounds.y + itemBounds.height / 2 };
+    const transformedCenter = transformPoint(itemCenter, matrix, center);
+    moveElement(element, transformedCenter.x - itemCenter.x, transformedCenter.y - itemCenter.y);
+    element.transform = multiplyTransforms(matrix, element.transform || [1, 0, 0, 1]);
+  });
+  updateNote();
+  renderCanvas();
 }
 
 function setSelectedIndices(indexes) {
@@ -1041,7 +1278,7 @@ function selectElementsInMarquee(gesture) {
       return;
     }
     setSelectedIndices(elements.flatMap((element, index) => {
-      const bounds = getElementBounds(element);
+      const bounds = getBaseElementBounds(element);
       const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
       const corners = [
         { x: bounds.x, y: bounds.y },
@@ -1080,6 +1317,7 @@ function distanceToSegment(point, start, end) {
 }
 
 function elementContainsPoint(element, point, tolerance) {
+  point = inverseTransformPoint(element, point);
   if (element.type === "stroke") {
     if (element.points.length === 1) return Math.hypot(element.points[0].x - point.x, element.points[0].y - point.y) <= tolerance;
     return element.points.some((start, index) => index > 0 && distanceToSegment(point, element.points[index - 1], start) <= tolerance);
@@ -1148,7 +1386,7 @@ function elementContainsPoint(element, point, tolerance) {
       distanceToSegment(point, { x: element.x, y: element.y }, ray2) <= tolerance ||
       arcDistance <= tolerance;
   }
-  const bounds = getElementBounds(element);
+  const bounds = getBaseElementBounds(element);
   if (["text", "rect", "image", "formula", "graph"].includes(element.type)) {
     return point.x >= bounds.x - tolerance && point.x <= bounds.x + bounds.width + tolerance &&
       point.y >= bounds.y - tolerance && point.y <= bounds.y + bounds.height + tolerance;
@@ -1171,8 +1409,52 @@ function findElementAt(point) {
   return null;
 }
 
+function elementContainsFillPoint(element, point) {
+  point = inverseTransformPoint(element, point);
+  if (element.type === "rect") {
+    const bounds = getBaseElementBounds(element);
+    return point.x > bounds.x && point.x < bounds.x + bounds.width &&
+      point.y > bounds.y && point.y < bounds.y + bounds.height;
+  }
+  if (element.type === "ellipse") {
+    const bounds = getBaseElementBounds(element);
+    const rx = bounds.width / 2;
+    const ry = bounds.height / 2;
+    return rx > 0 && ry > 0 &&
+      ((point.x - bounds.x - rx) / rx) ** 2 + ((point.y - bounds.y - ry) / ry) ** 2 < 1;
+  }
+  if (element.type === "circle") {
+    const radius = Math.hypot(element.x2 - element.x1, element.y2 - element.y1);
+    return Math.hypot(point.x - element.x1, point.y - element.y1) < radius;
+  }
+  if (element.type === "polygon") return pointInPolygon(point, getPolygonVertices(element));
+  if (element.type === "stroke" && element.points.length > 2) {
+    const first = element.points[0];
+    const last = element.points[element.points.length - 1];
+    return Math.hypot(first.x - last.x, first.y - last.y) <= Math.max(6, (element.width || 3) * 2) &&
+      pointInPolygon(point, element.points);
+  }
+  return false;
+}
+
+function fillAt(point) {
+  const elements = activeNote().elements;
+  for (let index = elements.length - 1; index >= 0; index--) {
+    const element = elements[index];
+    if (!elementContainsFillPoint(element, point)) continue;
+    if (element.fillColor === ink) return;
+    pushUndo();
+    element.fillColor = ink;
+    setSelectedIndices([index]);
+    updateNote();
+    renderCanvas();
+    return;
+  }
+  showToast("Click inside a rectangle, ellipse, circle, polygon, or closed stroke to fill it.");
+}
+
 function isImageResizeHandle(element, point) {
-  if (element?.type !== "image") return false;
+  if (element?.type !== "image" || element.transform) return false;
   const bounds = getElementBounds(element);
   const tolerance = 8 / zoom;
   return Math.abs(point.x - bounds.x - bounds.width) <= tolerance &&
@@ -1241,7 +1523,8 @@ function findEditableNodeAt(point) {
   let nearest = null;
   activeNote().elements.forEach((element, index) => {
     getEditableNodes(element).forEach(node => {
-      const distance = Math.hypot(point.x - node.point.x, point.y - node.point.y);
+      const worldPoint = transformPoint(node.point, element.transform || [1, 0, 0, 1], elementCenter(element));
+      const distance = Math.hypot(point.x - worldPoint.x, point.y - worldPoint.y);
       if (distance <= 12 / zoom && (!nearest || distance < nearest.distance)) {
         nearest = { index, id: node.id, distance };
       }
@@ -1251,6 +1534,7 @@ function findEditableNodeAt(point) {
 }
 
 function moveEditableNode(element, nodeId, point) {
+  bakeElementTransform(element);
   if (element.type === "stroke") {
     const index = Number(nodeId.slice("point-".length));
     element.points[index] = { x: point.x, y: point.y };
@@ -1289,26 +1573,27 @@ function trimLineAt(point) {
   let target = null;
   elements.forEach((element, index) => {
     if (!["line", "arrow", "ruler"].includes(element.type)) return;
-    const distance = distanceToSegment(point, { x: element.x1, y: element.y1 }, { x: element.x2, y: element.y2 });
-    if (distance <= 12 / zoom && (!target || distance < target.distance)) target = { element, index, distance };
+    const segment = getSnapSegments(element, index)[0];
+    if (!segment) return;
+    const distance = distanceToSegment(point, segment.start, segment.end);
+    if (distance <= 12 / zoom && (!target || distance < target.distance)) {
+      target = { element, index, segment, distance };
+    }
   });
   if (!target) return false;
-  const { element, index } = target;
+  const { element, index, segment: targetSegment } = target;
   const segments = elements.flatMap((candidate, owner) =>
     owner === index ? [] : getSnapSegments(candidate, owner));
   const intersections = segments
-    .map(segment => intersectSegments({
-      start: { x: element.x1, y: element.y1 },
-      end: { x: element.x2, y: element.y2 }
-    }, segment))
+    .map(segment => intersectSegments(targetSegment, segment))
     .filter(Boolean)
     .map(intersection => ({ point: intersection, ratio: 0 }));
-  const dx = element.x2 - element.x1;
-  const dy = element.y2 - element.y1;
+  const dx = targetSegment.end.x - targetSegment.start.x;
+  const dy = targetSegment.end.y - targetSegment.start.y;
   const lengthSquared = dx * dx + dy * dy;
   intersections.forEach(item => {
     item.ratio = lengthSquared
-      ? ((item.point.x - element.x1) * dx + (item.point.y - element.y1) * dy) / lengthSquared
+      ? ((item.point.x - targetSegment.start.x) * dx + (item.point.y - targetSegment.start.y) * dy) / lengthSquared
       : 0;
   });
   const unique = intersections
@@ -1317,22 +1602,42 @@ function trimLineAt(point) {
     .filter((item, current, all) => current === 0 || Math.abs(item.ratio - all[current - 1].ratio) > .01);
   if (!unique.length) return false;
   const pointerRatio = lengthSquared
-    ? ((point.x - element.x1) * dx + (point.y - element.y1) * dy) / lengthSquared
+    ? ((point.x - targetSegment.start.x) * dx + (point.y - targetSegment.start.y) * dy) / lengthSquared
     : 0;
   if (unique.some(item => Math.abs(item.ratio - pointerRatio) <= .015)) return false;
   let left = unique.filter(item => item.ratio <= pointerRatio).pop();
   let right = unique.find(item => item.ratio >= pointerRatio);
   if (!left && !right) return false;
   if (!left) {
-    left = { point: { x: element.x1, y: element.y1 }, ratio: 0 };
+    left = { point: targetSegment.start, ratio: 0 };
   }
   if (!right) {
-    right = { point: { x: element.x2, y: element.y2 }, ratio: 1 };
+    right = { point: targetSegment.end, ratio: 1 };
   }
   pushUndo();
   const replacements = [];
-  if (left.ratio > .01) replacements.push({ ...element, x2: left.point.x, y2: left.point.y });
-  if (right.ratio < .99) replacements.push({ ...element, x1: right.point.x, y1: right.point.y });
+  if (left.ratio > .01) {
+    const trimmed = {
+      ...element,
+      x1: targetSegment.start.x,
+      y1: targetSegment.start.y,
+      x2: left.point.x,
+      y2: left.point.y
+    };
+    delete trimmed.transform;
+    replacements.push(trimmed);
+  }
+  if (right.ratio < .99) {
+    const trimmed = {
+      ...element,
+      x1: right.point.x,
+      y1: right.point.y,
+      x2: targetSegment.end.x,
+      y2: targetSegment.end.y
+    };
+    delete trimmed.transform;
+    replacements.push(trimmed);
+  }
   elements.splice(index, 1, ...replacements);
   setSelectedIndices([]);
   return true;
@@ -1377,6 +1682,7 @@ function getToolLabel() {
     "node-edit": "Node edit · drag an endpoint or vertex",
     trim: "Quick trim · click or drag across a line segment between intersections",
     laser: "Laser pointer · draw temporary marks that fade automatically",
+    "paint-bucket": "Paint bucket · click inside a closed shape to fill it",
     rect: "Rectangle · drag to draw a rectangle",
     ellipse: "Ellipse · drag to draw an ellipse"
   };
@@ -1424,9 +1730,7 @@ function getSnapSegments(element, owner) {
   } else if (element.type === "polygon") {
     addLoop(getPolygonVertices(element));
   } else if (element.type === "circle" || element.type === "ellipse") {
-    const bounds = element.type === "circle"
-      ? getElementBounds(element)
-      : getElementBounds(element);
+    const bounds = getBaseElementBounds(element);
     const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
     const rx = bounds.width / 2;
     const ry = bounds.height / 2;
@@ -1456,7 +1760,13 @@ function getSnapSegments(element, owner) {
       { start: { x: element.x, y: element.y }, end: { x: element.x + Math.cos(element.ray2Angle) * element.radius, y: element.y + Math.sin(element.ray2Angle) * element.radius }, owner }
     );
   }
-  return segments;
+  if (!element.transform) return segments;
+  const center = elementCenter(element);
+  return segments.map(segment => ({
+    ...segment,
+    start: transformPoint(segment.start, element.transform, center),
+    end: transformPoint(segment.end, element.transform, center)
+  }));
 }
 
 function intersectSegments(first, second) {
@@ -1484,44 +1794,48 @@ function intersectSegments(first, second) {
 function getSnappedPoint(point) {
   const candidates = [];
   const segments = [];
-  const addCandidate = candidate => candidates.push(candidate);
+  const addCandidate = (candidate, element) => {
+    candidates.push(element?.transform
+      ? transformPoint(candidate, element.transform, elementCenter(element))
+      : candidate);
+  };
   activeNote().elements.forEach((element, index) => {
     if (snapOptions.endpoints) {
       if (element.type === "stroke" && element.points.length) {
-        addCandidate(element.points[0]);
-        addCandidate(element.points[element.points.length - 1]);
+        addCandidate(element.points[0], element);
+        addCandidate(element.points[element.points.length - 1], element);
       } else if (["line", "arrow", "ruler", "circle", "dimension-length", "dimension-radius"].includes(element.type)) {
-        addCandidate({ x: element.x1, y: element.y1 });
-        addCandidate({ x: element.x2, y: element.y2 });
+        addCandidate({ x: element.x1, y: element.y1 }, element);
+        addCandidate({ x: element.x2, y: element.y2 }, element);
       } else if (element.type === "rect") {
-        const bounds = getElementBounds(element);
-        addCandidate({ x: bounds.x, y: bounds.y });
-        addCandidate({ x: bounds.x + bounds.width, y: bounds.y });
-        addCandidate({ x: bounds.x + bounds.width, y: bounds.y + bounds.height });
-        addCandidate({ x: bounds.x, y: bounds.y + bounds.height });
+        const bounds = getBaseElementBounds(element);
+        addCandidate({ x: bounds.x, y: bounds.y }, element);
+        addCandidate({ x: bounds.x + bounds.width, y: bounds.y }, element);
+        addCandidate({ x: bounds.x + bounds.width, y: bounds.y + bounds.height }, element);
+        addCandidate({ x: bounds.x, y: bounds.y + bounds.height }, element);
       } else if (element.type === "polygon") {
-        getPolygonVertices(element).forEach(addCandidate);
+        getPolygonVertices(element).forEach(candidate => addCandidate(candidate, element));
       } else if (element.type === "angle") {
-        addCandidate({ x: element.x, y: element.y });
+        addCandidate({ x: element.x, y: element.y }, element);
         addCandidate({
           x: element.x + element.radius * Math.cos(element.angle),
           y: element.y + element.radius * Math.sin(element.angle)
-        });
+        }, element);
       } else if (element.type === "dimension-angle") {
-        addCandidate({ x: element.x, y: element.y });
+        addCandidate({ x: element.x, y: element.y }, element);
         addCandidate({
           x: element.x + Math.cos(element.ray1Angle) * element.radius,
           y: element.y + Math.sin(element.ray1Angle) * element.radius
-        });
+        }, element);
         addCandidate({
           x: element.x + Math.cos(element.ray2Angle) * element.radius,
           y: element.y + Math.sin(element.ray2Angle) * element.radius
-        });
+        }, element);
       }
     }
     if (snapOptions.centers && element.type !== "stroke") {
       const bounds = getElementBounds(element);
-      addCandidate({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 });
+      addCandidate({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }, element);
     }
     if (snapOptions.strokeEdges || snapOptions.intersections) {
       for (const segment of getSnapSegments(element, index)) {
@@ -1757,9 +2071,12 @@ function buildGraphElement() {
   const variables = new Set([graphType === "cartesian" ? "x" : graphType === "polar" ? "theta" : "t"]);
   const first = compileExpression(firstExpression, variables);
   const second = graphType === "parametric" ? compileExpression(secondExpression, variables) : null;
-  const width = 520;
+  const includeTable = document.querySelector("#graphShowTable").checked;
+  const plotWidth = 520;
+  const width = includeTable ? 760 : plotWidth;
   const height = 360;
   const paths = [];
+  const samples = [];
   let path = [];
   for (let index = 0; index <= 500; index++) {
     const variable = domainMin + domainSpan * index / 500;
@@ -1786,9 +2103,10 @@ function buildGraphElement() {
         throw new Error("sample outside graph");
       }
       const point = {
-        x: width * (x - xMin) / (xMax - xMin),
+        x: plotWidth * (x - xMin) / (xMax - xMin),
         y: height * (yMax - y) / (yMax - yMin)
       };
+      if (includeTable && index % 50 === 0) samples.push({ variable, x, y });
       if (path.length && Math.abs(point.y - path[path.length - 1].y) > height * 2) {
         paths.push(path);
         path = [];
@@ -1816,8 +2134,10 @@ function buildGraphElement() {
     y: center.y - height / 2,
     width,
     height,
+    plotWidth,
     color: ink,
-    paths
+    paths,
+    ...(includeTable ? { samples } : {})
   };
 }
 
@@ -1907,6 +2227,10 @@ el.canvas.addEventListener("pointerdown", event => {
   if (tool === "trim") {
     gesture = { type: "trim", last: point, changed: trimLineAt(point) };
     renderCanvas();
+    return;
+  }
+  if (tool === "paint-bucket") {
+    fillAt(point);
     return;
   }
   if (tool === "dimension-angle") {
@@ -2146,6 +2470,8 @@ el.canvas.addEventListener("wheel", event => {
 }, { passive: false });
 
 document.querySelectorAll(".tool-btn").forEach(button => button.addEventListener("click", () => setTool(button.dataset.tool)));
+document.querySelectorAll("[data-transform]").forEach(button => button.addEventListener("click", () =>
+  transformSelection(button.dataset.transform)));
 document.querySelector("#btnSidebarToggle").addEventListener("click", () => {
   if (window.matchMedia("(max-width: 680px)").matches) el.sidebar.classList.toggle("mobile-open");
   else el.sidebar.classList.toggle("collapsed");
@@ -2177,6 +2503,7 @@ el.title.addEventListener("input", () => {
 });
 el.color.addEventListener("input", () => { ink = el.color.value; });
 el.size.addEventListener("input", () => setStrokeSize(Number(el.size.value)));
+el.preset.addEventListener("change", () => applyPenPreset(el.preset.value));
 document.querySelector("#btnUndo").addEventListener("click", undo);
 document.querySelector("#btnRedo").addEventListener("click", redo);
 document.querySelector("#btnZoomIn").addEventListener("click", () => zoomAt(zoom * 1.15));
@@ -2339,9 +2666,7 @@ document.querySelector("#graphForm").addEventListener("submit", event => {
 document.querySelector("#btnInsertImage").addEventListener("click", () => {
   document.querySelector("#imageInput").click();
 });
-document.querySelector("#imageInput").addEventListener("change", async event => {
-  const file = event.target.files?.[0];
-  if (!file) return;
+async function addImageFile(file) {
   let mediaId;
   try {
     if (!file.type.startsWith("image/") || file.type === "image/svg+xml") {
@@ -2352,12 +2677,15 @@ document.querySelector("#imageInput").addEventListener("change", async event => 
     await window.ScribbleMedia.put(mediaId, file);
     const preview = new Image();
     const url = URL.createObjectURL(file);
-    await new Promise((resolve, reject) => {
-      preview.onload = resolve;
-      preview.onerror = () => reject(new Error("This image could not be decoded."));
-      preview.src = url;
-    });
-    URL.revokeObjectURL(url);
+    try {
+      await new Promise((resolve, reject) => {
+        preview.onload = resolve;
+        preview.onerror = () => reject(new Error("This image could not be decoded."));
+        preview.src = url;
+      });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
     const scale = Math.min(1, 700 / preview.naturalWidth, 520 / preview.naturalHeight);
     const point = canvasCenterPoint();
     const image = {
@@ -2381,7 +2709,22 @@ document.querySelector("#imageInput").addEventListener("change", async event => 
     console.error("Could not insert image.", error);
     showToast(error.message || "Could not insert this image.");
   }
+}
+document.querySelector("#imageInput").addEventListener("change", async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  await addImageFile(file);
   event.target.value = "";
+});
+document.addEventListener("paste", event => {
+  if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) ||
+      document.activeElement?.isContentEditable) return;
+  const imageItem = [...(event.clipboardData?.items || [])]
+    .find(item => item.kind === "file" && item.type.startsWith("image/"));
+  const file = imageItem?.getAsFile();
+  if (!file) return;
+  event.preventDefault();
+  addImageFile(file);
 });
 
 document.querySelector("#btnOpenPdf").addEventListener("click", () => {
@@ -2511,6 +2854,138 @@ document.querySelector("#btnExport").addEventListener("click", () => {
   });
 });
 
+async function renderExportPage(note, elements, pdfBackground = null) {
+  await Promise.all(elements.flatMap(element => {
+    if (element.type === "image") return [ensureImage(element)];
+    if (element.type === "formula") return [ensureFormula(element)];
+    return [];
+  }));
+  const pageSize = note.pdf && pdfBackground
+    ? { width: 794, height: Math.round(pdfBackground.height / 1.5) }
+    : getPageSize(note);
+  const isPage = note.mode === "a4" || Boolean(note.pdf);
+  const width = isPage ? pageSize.width : 1200;
+  const height = isPage ? pageSize.height : 800;
+  const out = document.createElement("canvas");
+  out.width = Math.max(1, Math.ceil(width));
+  out.height = Math.max(1, Math.ceil(height));
+  const target = out.getContext("2d");
+  target.fillStyle = "#fff";
+  target.fillRect(0, 0, out.width, out.height);
+  if (pdfBackground) target.drawImage(pdfBackground, 0, 0, out.width, out.height);
+  if (isPage) {
+    elements.forEach(element => drawElement(element, target));
+  } else {
+    const points = [];
+    elements.forEach(element => {
+      if (element.type === "stroke") points.push(...element.points);
+      else if (element.type === "text") points.push({ x: element.x, y: element.y });
+      else if (["image", "formula", "graph"].includes(element.type)) {
+        points.push({ x: element.x, y: element.y }, { x: element.x + element.width, y: element.y + element.height });
+      } else {
+        const bounds = getElementBounds(element);
+        points.push({ x: bounds.x, y: bounds.y }, { x: bounds.x + bounds.width, y: bounds.y + bounds.height });
+      }
+    });
+    const minX = points.length ? Math.min(...points.map(point => point.x)) : 0;
+    const minY = points.length ? Math.min(...points.map(point => point.y)) : 0;
+    const maxX = points.length ? Math.max(...points.map(point => point.x)) : width;
+    const maxY = points.length ? Math.max(...points.map(point => point.y)) : height;
+    const contentWidth = Math.max(1, maxX - minX);
+    const contentHeight = Math.max(1, maxY - minY);
+    const scale = Math.min(1, (width - 100) / contentWidth, (height - 100) / contentHeight);
+    target.translate((width - contentWidth * scale) / 2 - minX * scale, (height - contentHeight * scale) / 2 - minY * scale);
+    target.scale(scale, scale);
+    elements.forEach(element => drawElement(element, target));
+  }
+  const jpeg = await new Promise(resolve => out.toBlob(resolve, "image/jpeg", .88));
+  if (!jpeg) throw new Error("Could not encode a page for PDF export.");
+  return { blob: jpeg, width: out.width, height: out.height };
+}
+
+function createPdfBlob(pages) {
+  const encoder = new TextEncoder();
+  const objects = [];
+  const pageObjectIds = pages.map((_, index) => 3 + index * 3);
+  const parts = [];
+  let byteLength = 0;
+  const append = part => {
+    parts.push(part);
+    byteLength += typeof part === "string" ? encoder.encode(part).length : part.length;
+  };
+  const addObject = (id, bodyParts) => {
+    objects[id] = byteLength;
+    append(`${id} 0 obj\n`);
+    bodyParts.forEach(append);
+    append("\nendobj\n");
+  };
+  append("%PDF-1.4\n");
+  addObject(1, ["<< /Type /Catalog /Pages 2 0 R >>"]);
+  addObject(2, [`<< /Type /Pages /Kids [${pageObjectIds.map(id => `${id} 0 R`).join(" ")}] /Count ${pages.length} >>`]);
+  pages.forEach((page, index) => {
+    const pageId = pageObjectIds[index];
+    const contentId = pageId + 1;
+    const imageId = pageId + 2;
+    const widthPoints = (page.width * .75).toFixed(2);
+    const heightPoints = (page.height * .75).toFixed(2);
+    const content = `q\n${widthPoints} 0 0 ${heightPoints} 0 0 cm\n/Im0 Do\nQ`;
+    const contentBytes = encoder.encode(content);
+    addObject(pageId, [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${widthPoints} ${heightPoints}] `,
+      `/Resources << /XObject << /Im0 ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>`
+    ]);
+    addObject(contentId, [`<< /Length ${contentBytes.length} >>\nstream\n`, contentBytes, "\nendstream"]);
+    addObject(imageId, [
+      `<< /Type /XObject /Subtype /Image /Width ${page.width} /Height ${page.height} `,
+      `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${page.jpeg.length} >>\nstream\n`,
+      page.jpeg,
+      "\nendstream"
+    ]);
+  });
+  const xrefOffset = byteLength;
+  append(`xref\n0 ${objects.length}\n0000000000 65535 f \n`);
+  for (let id = 1; id < objects.length; id++) append(`${String(objects[id]).padStart(10, "0")} 00000 n \n`);
+  append(`trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`);
+  return new Blob(parts, { type: "application/pdf" });
+}
+
+async function exportPdf() {
+  const note = activeNote();
+  syncPdfPage(note);
+  const pageCount = note.pdf ? note.pdf.pageCount : 1;
+  if (pageCount > 100) throw new Error("PDF export is limited to 100 pages at a time to protect browser memory.");
+  const pages = [];
+  for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
+    let elements = note.elements;
+    let background = null;
+    if (note.pdf) {
+      elements = note.pdfPages?.[pageNumber] || [];
+      background = await ensurePdfPage(note, pageNumber);
+    }
+    const rendered = await renderExportPage(note, elements, background);
+    rendered.jpeg = new Uint8Array(await rendered.blob.arrayBuffer());
+    delete rendered.blob;
+    pages.push(rendered);
+    if (note.pdf && pageNumber !== note.pdf.currentPage) {
+      pdfPageCache.delete(`${note.pdf.mediaId}:${pageNumber}`);
+    }
+  }
+  const blob = createPdfBlob(pages);
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `${(note.title || "note").replace(/[<>:"/\\|?*]+/g, "-")}.pdf`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  showToast(`Exported ${pageCount} ${pageCount === 1 ? "page" : "pages"} as PDF`);
+}
+
+document.querySelector("#btnExportPdf").addEventListener("click", () => {
+  exportPdf().catch(error => {
+    console.error("Could not export this note as PDF.", error);
+    showToast(error.message || "Could not export this note as PDF.");
+  });
+});
+
 function getReferencedMediaIds(noteList) {
   const ids = new Set();
   noteList.forEach(note => {
@@ -2544,32 +3019,34 @@ function dataUrlToBlob(dataUrl) {
   return new Blob([bytes], { type: match[1] });
 }
 
+async function createBackupBlob() {
+  syncPdfPage();
+  const media = [];
+  for (const id of getReferencedMediaIds(notes)) {
+    const blob = await window.ScribbleMedia.get(id);
+    if (!blob) throw new Error("A PDF or image is missing from this browser's media storage.");
+    media.push({ id, dataUrl: await blobToDataUrl(blob) });
+  }
+  const backup = { format: "scribble-backup", version: 2, notes, media };
+  return new Blob([JSON.stringify(backup)], { type: "application/json" });
+}
+
 document.querySelector("#btnBackup").addEventListener("click", async () => {
   try {
-    syncPdfPage();
-    const media = [];
-    for (const id of getReferencedMediaIds(notes)) {
-      const blob = await window.ScribbleMedia.get(id);
-      if (!blob) throw new Error("A PDF or image is missing from this browser's media storage.");
-      media.push({ id, dataUrl: await blobToDataUrl(blob) });
-    }
-    const backup = { format: "scribble-backup", version: 2, notes, media };
-    const blob = new Blob([JSON.stringify(backup)], { type: "application/json" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = "scribble-backup.json";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  showToast("Notes backup downloaded");
+    const blob = await createBackupBlob();
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "scribble-backup.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    showToast("Notes backup downloaded");
   } catch (error) {
     console.error("Backup failed.", error);
     showToast(error.message || "Could not create a notes backup.");
   }
 });
 document.querySelector("#btnImport").addEventListener("click", () => document.querySelector("#importInput").click());
-document.querySelector("#importInput").addEventListener("change", async event => {
-  const file = event.target.files?.[0];
-  if (!file) return;
+async function importBackupFile(file) {
   const storedMedia = [];
   try {
     const data = JSON.parse(await file.text());
@@ -2622,10 +3099,73 @@ document.querySelector("#importInput").addEventListener("change", async event =>
   } catch (error) {
     await Promise.all(storedMedia.map(id => window.ScribbleMedia.delete(id).catch(storageError =>
       console.error("Could not remove a failed backup attachment.", storageError))));
+    throw error;
+  }
+}
+
+document.querySelector("#importInput").addEventListener("change", async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    await importBackupFile(file);
+  } catch (error) {
     console.error("Import failed.", error);
     showToast(error.message || "Could not import that file.");
+  } finally {
+    event.target.value = "";
   }
-  event.target.value = "";
+});
+
+function canUseFolderBackup() {
+  return window.isSecureContext && typeof window.showDirectoryPicker === "function";
+}
+
+document.querySelector("#btnFolder").addEventListener("click", () => {
+  const error = document.querySelector("#folderError");
+  error.textContent = canUseFolderBackup()
+    ? ""
+    : "Folder access is unavailable in this browser or origin. Use a recent browser on HTTPS or localhost.";
+  document.querySelector("#folderDialog").showModal();
+});
+
+document.querySelector("#btnSaveFolder").addEventListener("click", async () => {
+  const errorLabel = document.querySelector("#folderError");
+  errorLabel.textContent = "";
+  try {
+    if (!canUseFolderBackup()) throw new Error("Folder access requires a recent browser on HTTPS or localhost.");
+    const directory = await window.showDirectoryPicker({ mode: "readwrite" });
+    const fileHandle = await directory.getFileHandle("scribble-backup.json", { create: true });
+    const writable = await fileHandle.createWritable();
+    try {
+      await writable.write(await createBackupBlob());
+      await writable.close();
+    } catch (error) {
+      await writable.abort();
+      throw error;
+    }
+    document.querySelector("#folderDialog").close();
+    showToast("Backup saved to the selected folder");
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    console.error("Folder backup failed.", error);
+    errorLabel.textContent = error.message || "Could not save a backup to this folder.";
+  }
+});
+
+document.querySelector("#btnLoadFolder").addEventListener("click", async () => {
+  const errorLabel = document.querySelector("#folderError");
+  errorLabel.textContent = "";
+  try {
+    if (!canUseFolderBackup()) throw new Error("Folder access requires a recent browser on HTTPS or localhost.");
+    const directory = await window.showDirectoryPicker();
+    const fileHandle = await directory.getFileHandle("scribble-backup.json");
+    await importBackupFile(await fileHandle.getFile());
+    document.querySelector("#folderDialog").close();
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    console.error("Folder backup restore failed.", error);
+    errorLabel.textContent = error.message || "Could not load a backup from this folder.";
+  }
 });
 
 document.addEventListener("keydown", event => {
@@ -2643,7 +3183,7 @@ document.addEventListener("keydown", event => {
     event.preventDefault();
     deleteSelectedElements();
   } else if (!typing && !event.ctrlKey && !event.metaKey) {
-    const shortcuts = { p: "pen", h: "highlighter", l: "laser", e: "eraser", v: "select", t: "text" };
+    const shortcuts = { p: "pen", h: "highlighter", l: "laser", e: "eraser", v: "select", t: "text", g: "paint-bucket" };
     if (shortcuts[event.key.toLowerCase()]) setTool(shortcuts[event.key.toLowerCase()]);
     if (event.key.toLowerCase() === "b") document.querySelector("#btnSidebarToggle").click();
     if (event.key === "[") setStrokeSize(strokeSize - 1);

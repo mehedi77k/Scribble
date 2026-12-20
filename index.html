@@ -63,6 +63,7 @@
           <button class="btn btn-primary export-btn" id="btnExport" title="Export canvas as PNG">
             <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></svg><span>Export</span>
           </button>
+          <button class="btn btn-surface export-btn" id="btnExportPdf" title="Export the active note as a PDF">PDF</button>
         </div>
       </header>
 
@@ -82,12 +83,14 @@
         <button class="btn geometry-btn tool-btn" data-tool="dimension-angle" title="Click a vertex, then two rays"><span class="tool-mobile-label">∠</span><span class="tool-label">Angle dim</span></button>
         <button class="btn geometry-btn tool-btn" data-tool="node-edit" title="Drag geometry endpoints and vertices"><span class="tool-mobile-label">N</span><span class="tool-label">Nodes</span></button>
         <button class="btn geometry-btn tool-btn" data-tool="trim" title="Trim line segments at intersections"><span class="tool-mobile-label">T</span><span class="tool-label">Trim</span></button>
+        <button class="btn geometry-btn tool-btn" data-tool="paint-bucket" title="Fill a closed shape (G)"><span class="tool-mobile-label">▰</span><span class="tool-label">Bucket</span></button>
         <button class="btn geometry-btn tool-btn" data-tool="select" title="Select and move objects"><svg viewBox="0 0 24 24"><path d="m5 3 14 11-7 1-3 6z"/></svg><span>Select</span></button>
         <button class="btn geometry-btn tool-btn" data-tool="lasso" title="Freeform lasso selection"><span class="tool-mobile-label">⌁</span><span class="tool-label">Lasso</span></button>
         <button class="btn geometry-btn tool-btn" data-tool="pan" title="Pan canvas"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M12 2l-3 3m3-3 3 3M22 12l-3-3m3 3-3 3M12 22l-3-3m3 3 3-3M2 12l3-3m-3 3 3 3"/></svg><span>Pan</span></button>
         <button class="btn geometry-btn tool-btn" data-tool="text" title="Add text">T <span>Text</span></button>
         <span class="toolbar-divider"></span>
         <label class="color-control" title="Ink color · C next color, Shift+C previous color"><span class="toolbar-label">INK</span><input id="colorInput" type="color" value="#27334a" aria-label="Ink color" /></label>
+        <label class="geometry-setting pen-preset-setting" title="Pen width presets"><span>PEN</span><select id="penPreset" aria-label="Pen preset"><option value="fine">Fine</option><option value="regular" selected>Pen</option><option value="bold">Bold</option><option value="marker">Marker</option><option value="custom">Custom</option></select></label>
         <label class="size-control" title="Stroke size · [ thinner, ] thicker"><span class="toolbar-label">SIZE</span><input id="sizeInput" type="range" min="1" max="28" value="4" /><output id="sizeValue">4</output></label>
         <label class="geometry-setting" title="Number of sides for regular polygons"><span>SIDES</span><select id="polygonSides" aria-label="Polygon sides"><option>3</option><option>4</option><option>5</option><option selected>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option></select></label>
         <label class="geometry-setting snap-setting" title="Snap measured angles to 15 degree increments"><input id="snapAngles" type="checkbox" /><span>Snap 15°</span></label>
@@ -114,6 +117,7 @@
           <button class="btn btn-primary" id="btnNewNoteAlt">＋ Create note</button>
           <button class="btn btn-surface" id="btnBackup" title="Download a backup of all notes">Backup</button>
           <button class="btn btn-surface" id="btnImport" title="Import a notes backup">Import</button>
+          <button class="btn btn-surface" id="btnFolder" title="Save or restore a backup in a local folder">Folder</button>
         </div>
         <input id="importInput" type="file" accept="application/json,.json" hidden />
         <input id="pdfInput" type="file" accept="application/pdf,.pdf" hidden />
@@ -133,6 +137,12 @@
         <div class="canvas-wrap" id="canvasWrap">
           <canvas id="noteCanvas" aria-label="Drawing canvas"></canvas>
           <div class="canvas-hint" id="canvasHint"><span>✳</span><b>Start with a scribble</b><small>A fresh page for whatever is on your mind</small></div>
+        </div>
+        <div class="selection-transform-controls" id="selectionTransformControls" role="toolbar" aria-label="Transform selection" hidden>
+          <button class="btn" type="button" data-transform="rotate-ccw" title="Rotate counterclockwise">↶ 90°</button>
+          <button class="btn" type="button" data-transform="rotate-cw" title="Rotate clockwise">↻ 90°</button>
+          <button class="btn" type="button" data-transform="flip-horizontal" title="Flip horizontally">Flip H</button>
+          <button class="btn" type="button" data-transform="flip-vertical" title="Flip vertically">Flip V</button>
         </div>
         <div class="pdf-page-controls" id="pdfPageControls" hidden>
           <button class="btn icon-btn" id="btnPdfPrevious" aria-label="Previous PDF page">‹</button>
@@ -203,8 +213,18 @@
           <label><span class="field-label" id="graphYMinLabel">y minimum</span><input id="graphYMin" type="number" value="-10" step="any" required /></label>
           <label><span class="field-label" id="graphYMaxLabel">y maximum</span><input id="graphYMax" type="number" value="10" step="any" required /></label>
         </div>
+        <label class="snap-option graph-table-option"><input id="graphShowTable" type="checkbox" /> Include a sample point table</label>
         <p class="dialog-error" id="graphError" role="status"></p>
         <button class="btn btn-primary" type="submit" id="graphSubmit">Insert graph</button>
+      </form>
+    </dialog>
+    <dialog id="folderDialog" class="feature-dialog">
+      <form method="dialog">
+        <div class="dialog-heading"><div><p class="eyebrow">LOCAL FILES</p><h2>Folder backup</h2></div><button class="btn icon-btn" aria-label="Close">×</button></div>
+        <p class="field-help">Choose a folder when saving or loading. Folder access is granted by your browser and does not sync in the background.</p>
+        <button class="btn btn-primary" type="button" id="btnSaveFolder">Save backup to folder</button>
+        <button class="btn btn-surface" type="button" id="btnLoadFolder">Load backup from folder</button>
+        <p class="dialog-error" id="folderError" role="status"></p>
       </form>
     </dialog>
     <dialog id="snapDialog" class="feature-dialog">

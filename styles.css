@@ -58,6 +58,7 @@ button { cursor: pointer; color: inherit; }
 .color-control, .size-control { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-elevated); }
 .geometry-setting { display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-elevated); color: var(--text-muted); font-size: 9px; white-space: nowrap; }
 .geometry-setting select { width: 35px; border: 0; outline: 0; background: transparent; color: var(--text-primary); font-size: 11px; }
+.pen-preset-setting select { width: 58px; }
 .geometry-setting input { margin: 0; accent-color: var(--accent); }
 .color-control input { width: 19px; height: 19px; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
 .color-control input::-webkit-color-swatch-wrapper { padding: 0; }
@@ -99,6 +100,9 @@ button { cursor: pointer; color: inherit; }
 #noteCanvas.is-panning { cursor: grabbing; }
 #noteCanvas.tool-eraser { cursor: cell; }
 #noteCanvas.tool-select { cursor: default; }
+.selection-transform-controls { position: absolute; z-index: 2; top: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 4px; max-width: min(390px, calc(100% - 24px)); padding: 4px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-panel); box-shadow: 0 4px 16px rgba(43,48,74,.1); }
+.selection-transform-controls[hidden] { display: none; }
+.selection-transform-controls .btn { height: 28px; padding: 0 7px; font-size: 10px; }
 .canvas-hint { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 7px; color: var(--text-muted); pointer-events: none; opacity: .7; transition: opacity .2s; }
 .canvas-hint.hidden { opacity: 0; }
 .canvas-hint span { color: var(--accent); font-size: 24px; }
