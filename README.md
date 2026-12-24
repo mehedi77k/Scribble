@@ -1,6 +1,6 @@
 # Scribble
 
-Scribble is a local-first notebook website for handwritten notes, sketches, annotated PDFs, images, formulas, and function plots. It is built with HTML, CSS, and JavaScript, has no backend, and can be published as a static site.
+Scribble is a local-first notebook website for handwritten notes, sketches, annotated PDFs, images, formulas, and function plots. The existing editor uses HTML, CSS, and JavaScript; an incremental React/TypeScript workspace is available alongside it. There is no backend, and the site can be published as a static site.
 
 ## Features
 
@@ -21,6 +21,39 @@ Scribble is a local-first notebook website for handwritten notes, sketches, anno
 
 ## Use Scribble
 
+### Open the Engineering & Academic Note workspace
+
+Run the React/TypeScript workspace with:
+
+```powershell
+npm install
+npm run dev
+```
+
+### Local production and offline use
+
+Run `npm run build` and then `npm run preview`. Open /workspace.html on the printed host and port. Keep using that same address and browser profile. Different ports use separate storage. Let the production service worker finish installing online before disconnecting. The development server does not install it.
+
+Use **Back up library** to download an unencrypted .anote package including folders, notes, tags, Trash, pages and referenced media. **Restore library** previews the counts and imports independent copies under a new folder. Keep the original backup until the restored data is verified. **JSON & folder backup** reads individual legacy notes, arrays and Scribble v2 files. Export JSON includes active notes and their attachments. Use .anote to preserve Trash and folder structure. Folder access requires a browser with the directory picker on localhost or HTTPS.
+
+**Add page** inserts a page after the current one. **Move earlier** and **Move later** reorder it. Choose blank, grid, lined or dotted guides per page. The legacy editor shows only the active ordinary page. Select a graph to edit it. Select a ruler or dimension and use **Calibrate page** to enter its known length in mm. This applies a scale to the current measurements and subsequent ones while calibrated objects remain. Use **Snapping** and **Snap options** to target endpoints, centers, intersections or edges. Hold Alt to bypass. Use **Snap 15°** or Shift for angles and Shift for squares or equal-axis ellipses. **All tools** opens the mobile tool palette.
+
+### Workspace drawing controls
+
+- **Open PDF** creates a separate annotated note. **Export PNG** saves the current page. **Canvas mode** switches ordinary notes between A4 and infinite paper.
+- **Laser** (L) leaves a temporary trace. **Text** (T) places multiline text. **Bucket** (G) fills a closed shape. Shift-click with Bucket to clear the fill.
+- **Nodes** drags individual vertices. **Trim** removes portions between intersections. **Stroke eraser** cuts ink locally. **Eraser** removes entire objects. **Angle dimension** takes a vertex followed by two rays.
+- **Lasso** selects a group to move, flip or rotate. Drag an image's lower right handle to resize it. Hold Shift to keep its proportions. Double-click a formula to edit it. Enable **Show value table** in the graph dialog to show sample values.
+- Press B for quick notes, C or Shift+C to cycle ink colors and the bracket keys to change width. Choose a preset or set a custom width. The header theme switch persists across reloads.
+
+A legacy deletion moves an existing mirrored note into workspace Trash on reload. Delete forever clears legacy copies and records a deletion marker to prevent reimport. Reload stale tabs before editing. Back up changes first if a conflict warning appears. For documents over 100 pages, enter a range such as 101-150 and repeat for other ranges.
+
+Vite opens `/workspace.html`. The workspace provides a notebook library (nested folders, title/tag search, sorting, favorites, recent notes, Trash/restore, and note metadata) and an editable canvas. The canvas supports pen/highlighter drawing, erasing, selection and moving, group rotation/flips, pan/zoom, undo/redo, lines, arrows, rectangles, ellipses, compass circles, rulers, triangles, angles, and length/radius dimensions. Use **Insert image**, **Formula**, or **Graph** to add raster images, editable LaTeX, or Cartesian/parametric/polar plots. Image files are limited to 20 MB; SVG is not accepted. Formula input uses the locally hosted MathJax TeX support; graph expressions use a restricted math.js parser rather than JavaScript evaluation. **Export PDF** rasterizes the note or all pages of a PDF-backed note; export is limited to 100 pages. `P`, `H`, `E`, and `V` select Pen, Highlighter, Eraser, and Select; hold `Space` while dragging to pan, and use `Ctrl/Cmd+Z` and `Ctrl/Cmd+Y` for undo and redo. Image clipboard paste works when the canvas is active.
+
+Existing Scribble notes and referenced PDF/image attachments are copied into the workspace database on first open; the original legacy browser data is retained. Migrated images, formulas, graphs, geometry objects, and PDF pages are rendered in the workspace. PDF page annotations are saved separately, and canvas/PDF edits are mirrored to legacy browser storage when possible; newer legacy edits are protected from overwrite. The workspace also mirrors title, tags, favorite state and folder references. Folder organization is managed in the workspace. The **Legacy editor** link opens `/` for compatibility.
+
+The repository validation commands are `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:e2e`, and `npm run build`. `npm run check` continues to syntax-check the legacy `app.js`.
+
 ### Start the website
 
 From the project directory, run:
@@ -29,7 +62,7 @@ From the project directory, run:
 python -m http.server 4173
 ```
 
-Open <http://localhost:4173>. Use a local web server rather than opening `index.html` directly: PDF.js workers, browser modules, and IndexedDB require an HTTP origin. Stop the server with `Ctrl+C`.
+To run only the existing editor, open <http://localhost:4173> after starting the server. Use a local web server rather than opening `index.html` directly: PDF.js workers, browser modules, and IndexedDB require an HTTP origin. Stop the server with `Ctrl+C`.
 
 ### Canvas and drawing
 
@@ -98,9 +131,9 @@ With **Select** active, use the transform toolbar to rotate a selection by 90 de
 
 ## How it works
 
-The Canvas 2D API draws the active note from an ordered list of objects. Pointer coordinates are converted to canvas coordinates so that zoom and pan do not change saved object positions. PDF pages are rendered locally with PDF.js; PDF export embeds rendered page images and annotations in a PDF container. MathJax renders LaTeX to SVG; math.js parses and samples graph expressions. These libraries and the PDF worker are hosted in the project under `vendor/`—the site does not load them from a CDN.
+The Canvas 2D API draws the active note from an ordered list of typed objects. Pointer coordinates are converted to world coordinates so that zoom and pan do not change saved object positions. PDF pages are rendered locally with PDF.js, and each page's annotations are stored independently. PDF export embeds rendered page images and annotations; output is rasterized and limited to 100 pages to bound browser memory use. MathJax renders editable LaTeX objects to SVG; math.js parses graph expressions against a whitelist of variables, operators, constants, and functions before sampling curves. Notes, page/object projections, and assets are stored in the React workspace's IndexedDB database. Canvas saves update the legacy localStorage/IndexedDB representation when possible, with a timestamp check to avoid overwriting a newer legacy note. These libraries and the PDF worker are hosted in the project under `vendor/`—the site does not load them from a CDN.
 
-Note metadata and annotation objects are stored in browser `localStorage`; PDF and image bytes are stored in IndexedDB. Both stores are scoped to the current browser and website origin. Data is not synced between devices or between `localhost` and a published site. Scribble does not have accounts, cloud sync, or a server-side database.
+The legacy editor stores note metadata and annotation objects in browser `localStorage`, and PDF/image bytes in IndexedDB. The React workspace stores notes, pages, objects, and assets in its own IndexedDB database and migrates legacy data without deleting its source. Canvas edits are mirrored to legacy browser storage on a best-effort basis, but the two routes do not share a live database or conflict-free collaboration. Browser storage is scoped to the current origin; data is not synced between devices or between `localhost` and a published site. Scribble does not have accounts, cloud sync, or a server-side database.
 
 ## Project files
 
@@ -109,6 +142,9 @@ Note metadata and annotation objects are stored in browser `localStorage`; PDF a
 | `index.html` | Application structure, dialogs, controls, and local library scripts. |
 | `styles.css` | Visual system and responsive layout. |
 | `app.js` | Note state, canvas renderer, tools, PDF/image/formula/graph behavior, and backup/export. |
+| `workspace.html` | Vite entry point for the React notebook workspace. |
+| `src/` | React app, typed domain/storage, workspace canvas editor, and coordinate utilities. |
+| `tests/` | Unit tests and Playwright browser coverage for both app routes. |
 | `media-store.js` | IndexedDB storage for binary attachments. |
 | `scripts/browser-engines.js` | Browser bundle entry for PDF.js and math.js. |
 | `scripts/build-vendor.js` | Copies/builds self-hosted libraries, workers, fonts, maps, and licenses into `vendor/`. |

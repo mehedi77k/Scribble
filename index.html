@@ -68,6 +68,7 @@
       </header>
 
       <nav class="geometry-toolbar" aria-label="Shapes and canvas">
+        <button class="btn tool-expand" aria-expanded="false" type="button">All tools</button>
         <span class="toolbar-label">DRAW</span>
         <button class="btn geometry-btn tool-btn" data-tool="line" title="Line">╱ <span>Line</span></button>
         <button class="btn geometry-btn tool-btn" data-tool="arrow" title="Arrow">↗ <span>Arrow</span></button>
@@ -239,36 +240,15 @@
       </form>
     </dialog>
     <div id="toast" class="toast" role="status"></div>
-    <script>
-      window.MathJax = {
-        loader: {
-          paths: { mathjax: "vendor/mathjax" },
-          load: [
-            "[tex]/amscd", "[tex]/bbox", "[tex]/bbm", "[tex]/boldsymbol",
-            "[tex]/bussproofs", "[tex]/cancel", "[tex]/cases", "[tex]/centernot",
-            "[tex]/colortbl", "[tex]/colorv2", "[tex]/dsfont", "[tex]/empheq",
-            "[tex]/enclose", "[tex]/extpfeil", "[tex]/gensymb", "[tex]/mathtools",
-            "[tex]/mhchem", "[tex]/physics", "[tex]/textcomp", "[tex]/unicode",
-            "[tex]/units", "[tex]/upgreek"
-          ]
-        },
-        tex: {
-          packages: {
-            "[+]": [
-              "amscd", "bbox", "bbm", "boldsymbol", "bussproofs", "cancel",
-              "cases", "centernot", "colortbl", "colorv2", "dsfont", "empheq",
-              "enclose", "extpfeil", "gensymb", "mathtools", "mhchem",
-              "physics", "textcomp", "unicode", "units", "upgreek"
-            ]
-          }
-        },
-        startup: { typeset: false },
-        svg: { fontCache: "local" }
-      };
-    </script>
+    <script src="mathjax-config.js"></script>
     <script src="vendor/mathjax/tex-svg.js"></script>
     <script src="vendor/engines.js"></script>
     <script src="media-store.js"></script>
     <script src="app.js"></script>
+  <script type="module">
+      if (import.meta.env.PROD && "serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/sw.js").catch(error => console.warn("Offline installation failed", error));
+      }
+    </script>
   </body>
 </html>

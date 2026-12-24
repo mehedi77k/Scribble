@@ -1,0 +1,27 @@
+import {useState} from "react";
+import {calculate} from "./graph";
+export function Calculator({insert,close}:{insert:(s:string)=>void;close:()=>void}){
+  const [deg,setDeg]=useState(true),[source,setSource]=useState(""),[result,setResult]=useState(""),[error,setError]=useState(false);
+  const [history,setHistory]=useState<string[]>(()=>{
+    try{const rows=JSON.parse(localStorage.getItem("scribble-calc")||"[]");return Array.isArray(rows)?rows.filter(v=>typeof v==="string").slice(0,20):[];}catch{return [];}
+  });
+  const edit=(s:string)=>{setSource(s.slice(0,200));setResult("");setError(false);};
+  function solve(){
+    try{
+      const value=String(calculate(source,deg));
+      setResult(value);setError(false);
+      const rows=[source+" = "+value+" · "+(deg?"DEG":"RAD"),...history].slice(0,20);
+      setHistory(rows);
+      try{localStorage.setItem("scribble-calc",JSON.stringify(rows));}catch{/* session history remains */}
+    }catch{setError(true);setResult("");}
+  }
+  return <form className="floating math-pad" aria-label="Calculator panel" onSubmit={e=>{e.preventDefault();solve();}}>
+    <div><strong>Calculator </strong><button type="button" onClick={()=>{edit(source);setDeg(!deg);}}>{deg?"DEG":"RAD"}</button>
+    <button type="button" aria-label="Minimize calculator" onClick={close}>−</button></div>
+    <input autoFocus aria-label="Calculation" placeholder="sin(30) + 2 × 3" value={source} onChange={e=>edit(e.target.value)}/>
+    {error?<span role="alert">Invalid expression or non-real result</span>:<output>{result}</output>}
+    <div className="keys">{["sin(","cos(","tan(","sqrt(","π","7","8","9","÷","^","4","5","6","×","(","1","2","3","-",")","0",".","⌫","+","C"].map(k=><button type="button" key={k} onClick={()=>edit(k==="C"?"":k==="⌫"?source.slice(0,-1):source+k)}>{k}</button>)}</div>
+    <div><button type="submit">=</button><button type="button" disabled={!result} onClick={()=>insert(source+" = "+result)}>Insert result</button></div>
+    <details><summary>History ({history.length})</summary>{history.map((row,i)=><button key={i} type="button" onClick={()=>edit(row.split(" = ")[0])}>{row}</button>)}</details>
+  </form>
+}

@@ -123,7 +123,14 @@ function loadNotes() {
   return [makeNote("My first note")];
 }
 
+let savedRevision = null;
+try { savedRevision = localStorage.getItem(STORAGE_KEY); } catch (error) { console.warn(error); }
 let notes = loadNotes();
+window.addEventListener("storage", event => {
+  if (event.key === STORAGE_KEY && event.newValue !== savedRevision) {
+    showToast("Notes changed in another tab. Back up unsaved work and reload.");
+  }
+});
 let activeId = notes[0].id;
 let tool = "pen";
 let ink = DEFAULT_INK;
@@ -328,10 +335,29 @@ function preloadVisibleMedia(note) {
   });
 }
 
+const pendingRemovals = new Set();
+window.addEventListener("pagehide", () => {
+  if (el.saveState.classList.contains("saving")) saveNotes();
+});
 function saveNotes() {
   try {
     syncPdfPage();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+    if (localStorage.getItem(STORAGE_KEY) !== savedRevision) {
+      el.saveState.textContent = "Reload required";
+      showToast("Notes changed in another tab. Back up unsaved work and reload.");
+      return;
+    }
+    for (const note of notes) {
+      const sheet = note.sheets?.[(note.sheetNumber ?? 1) - 1];
+      if (sheet) sheet.elements = note.elements;
+    }
+    const next = JSON.stringify(notes);
+    localStorage.setItem(STORAGE_KEY, next);
+    savedRevision = next;
+    for (const id of pendingRemovals) {
+      localStorage.setItem("scribble-removed:" + id, String(Date.now()));
+      pendingRemovals.delete(id);
+    }
     el.saveState.classList.remove("saving");
     el.saveState.innerHTML = "<i></i> Saved";
   } catch (error) {
@@ -2482,6 +2508,7 @@ el.notesList.addEventListener("click", event => {
   const item = event.target.closest(".note-item");
   if (!item) return;
   if (event.target.closest(".note-delete")) {
+    pendingRemovals.add(item.dataset.id);
     if (notes.length === 1) {
       notes[0] = makeNote("My first note");
       activeId = notes[0].id;
@@ -2490,7 +2517,7 @@ el.notesList.addEventListener("click", event => {
       if (activeId === item.dataset.id) activeId = notes[0].id;
     }
     setActiveNote(activeId);
-    scheduleSave();
+    saveNotes();
     return;
   }
   setActiveNote(item.dataset.id);
@@ -2952,10 +2979,20 @@ function createPdfBlob(pages) {
 async function exportPdf() {
   const note = activeNote();
   syncPdfPage(note);
-  const pageCount = note.pdf ? note.pdf.pageCount : 1;
-  if (pageCount > 100) throw new Error("PDF export is limited to 100 pages at a time to protect browser memory.");
+  let pageCount = note.pdf ? note.pdf.pageCount : 1;
+  let firstPage = 1;
+      if (pageCount > 100) {
+        const choice = window.prompt("Choose up to 100 pages (1-" + pageCount + ")", "1-100");
+        if (choice === null) return;
+        const match = /^(\d+)(?:-(\d+))?$/.exec(choice.trim());
+        firstPage = Number(match?.[1]);
+        const last = Number(match?.[2] ?? firstPage);
+        if (!match || firstPage < 1 || last > pageCount || last < firstPage || last - firstPage >= 100)
+          throw new Error("Choose a valid range of up to 100 pages.");
+        pageCount = last - firstPage + 1;
+      }
   const pages = [];
-  for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
+  for (let pageNumber = firstPage; pageNumber < firstPage + pageCount; pageNumber++) {
     let elements = note.elements;
     let background = null;
     if (note.pdf) {
@@ -2993,6 +3030,9 @@ function getReferencedMediaIds(noteList) {
     note.elements.forEach(element => {
       if (element.type === "image") ids.add(element.mediaId);
     });
+    note.sheets?.forEach(sheet => sheet.elements.forEach(element => {
+      if (element.type === "image") ids.add(element.mediaId);
+    }));
     Object.values(note.pdfPages || {}).forEach(elements => elements.forEach(element => {
       if (element.type === "image") ids.add(element.mediaId);
     }));
@@ -3088,6 +3128,7 @@ async function importBackupFile(file) {
         if (element.type === "formula") element.id = crypto.randomUUID();
       });
       remapElements(clone.elements);
+      clone.sheets?.forEach(sheet => remapElements(sheet.elements));
       Object.values(clone.pdfPages || {}).forEach(remapElements);
       return clone;
     });
@@ -3205,3 +3246,11 @@ updateHistoryButtons();
 resizeCanvas();
 preloadVisibleMedia(activeNote());
 new ResizeObserver(resizeCanvas).observe(el.wrap);
+
+const expandTools = document.querySelector(".tool-expand");
+expandTools.addEventListener("click", () => {
+  const open = expandTools.parentElement.classList.toggle("expanded");
+  expandTools.setAttribute("aria-expanded", String(open));
+  expandTools.textContent = open ? "Close tools" : "All tools";
+  expandTools.parentElement.scrollTo(0, 0);
+});

@@ -223,3 +223,21 @@ body.dark .page-preview { background: #e2e8f0; }
   .color-control .toolbar-label, .size-control .toolbar-label { display: none; }
   .mode-badge { padding-inline: 7px; }
 }
+
+.btn.tool-expand { display: none; }
+@media (max-width: 900px) {
+  .btn.tool-expand { display: inline-flex; position: sticky; left: 0; z-index: 2; background: var(--bg-panel); color: var(--text); padding: 6px; border: 1px solid var(--border); }
+  .geometry-toolbar > * { flex-shrink: 0; }
+  .geometry-toolbar.expanded { position: relative; z-index: 4; align-self: start; flex-wrap: wrap; padding: 6px; overflow: auto; max-height: 55dvh; box-shadow: 0 6px 16px #0002; }
+  .geometry-toolbar.expanded .geometry-btn { width: auto; min-width: 34px; padding: 5px; font-size: 13px; }
+  .geometry-toolbar.expanded .geometry-btn span:not(.tool-mobile-label) { display: inline; }
+  .geometry-toolbar.expanded .toolbar-divider, .geometry-toolbar.expanded .tool-mobile-label { display: none; }
+}
+@media (max-width: 680px) {
+  .topbar-center { overflow-x: auto; justify-content: start; }
+  .topbar-center > * { flex-shrink: 0; }
+  .topbar-right { flex-shrink: 0; }
+  .topbar-left { max-width: 32%; }
+  .note-title-input { min-width: 0; }
+  .geometry-toolbar.expanded .geometry-setting span { display: inline; }
+}

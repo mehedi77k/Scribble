@@ -1,0 +1,22 @@
+# Requirements Traceability
+
+Status meanings: **Existing** means present in the legacy editor; **Partial** means some behavior exists but the stated requirements are not met; **Planned** means it has not yet been implemented in the React migration.
+
+| Requirement area | Legacy status | Target phase | Verification / acceptance evidence |
+| --- | --- | --- | --- |
+| Architecture, build, lint, typecheck, tests | Existing in migration scaffold: Vite multi-page build, ESLint, TypeScript, Vitest, Playwright | 0 | Scaffold build plus unit/browser smoke tests; all required npm scripts |
+| Note library and nested folders | Existing in React library: note/folder CRUD, nested folders, move, search, sort, favorites, recent, trash/restore | 1 | Same-title notes remain independent; folder cycle rules; library state persists after reload |
+| Local persistence and migration | Existing for Phase 1: Dexie repositories and non-destructive localStorage/media migration | 1 | Legacy fixture plus Chromium asset migration; malformed/missing data leaves legacy source unchanged |
+| Editable canvas and input | React workspace: temporary laser, text, lasso, fill, partial stroke cutting, pen/highlighter, whole-object eraser, select/move, pan/zoom, undo/redo, and IndexedDB persistence; touch/stylus parity is not verified | 2 | Browser tests cover drawing, undo/redo, zoom, reload, selection/move, erasing, pan, cancellation, and legacy-route availability |
+| Shapes, images, equations | Partial in React workspace: line/arrow/rectangle/ellipse/circle/ruler/triangle/angle/dimension construction, raster image insertion/paste, editable MathJax formula insertion/editing, selection transforms | 3 | Browser tests verify shape creation/transforms, image persistence, formula insertion and editing; broader TeX compatibility and object resizing are not yet verified |
+| Geometry and calibrated units | Partial: basic compass/ruler/angle/length/radius construction; page measurements support mm calibration, endpoint snapping and numeric endpoint editing. The workspace also includes intersection and edge snapping, angle dimensions, drag handles and trimming | 3 | Verify shape/measurement construction and explicitly test any future physical calibration, snapping, or node-edit requirements |
+| Mathematical graphing | Partial: Cartesian/parametric/polar plots generated from whitelisted parsed math expressions; selected graphs can be edited in place | 4 | Unit tests cover supported graph types, disallowed syntax, and invalid ranges; browser test covers graph creation |
+| Pages and templates | Partial: PDF-backed pages with independent annotation persistence; ordinary notes support page insertion, reordering and four paper guides | 5 | Browser test verifies PDF page switching and page-specific annotation persistence |
+| PDF import and annotation | Partial: PDF.js rendering/navigation, per-page annotations, and rasterized multi-page PDF export (up to 100 pages per range); import/export search/progress/cancellation are not migrated to the workspace | 5 | Browser tests verify rendered pages, navigation, annotation separation, and one-/multi-page PDF structure |
+| Backup and portable workspace | Partial: JSON backup/import and browser directory-picker backup; workspace .anote packages with restore preview | 6 | Version validation, attachment round-trip, restore confirmation, clean-profile tests |
+| PWA/offline behavior | Partial: local-first data, but production builds precache the application shell and local vendor files | 6 | Offline launch, offline editing/export, and storage warning tests |
+| Themes/accessibility/responsive behavior | Partial: light/dark themes and responsive layout; no full keyboard/accessibility coverage | 7 | Keyboard-only task flow, visible focus, reduced motion, and viewport checks |
+| Cloud, account, collaboration, OCR, AI | Not implemented; intentionally out of scope | Separate approval | Requires explicit scope, privacy/security review, acceptance tests, and rollback plan |
+
+The React workspace is an incremental migration, not yet a feature replacement. Canvas/PDF edits are stored in its IndexedDB database and mirrored to legacy browser storage on a best-effort basis, with a timestamp guard against overwriting a newer legacy edit; workspace metadata is mirrored on save. Legacy status will be revised only when a migrated requirement passes its acceptance evidence.
+
