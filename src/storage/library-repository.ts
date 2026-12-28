@@ -20,6 +20,23 @@ const LEGACY_STORAGE_KEY = "scribble-workspace-v1";
 const PREVIOUS_LEGACY_STORAGE_KEY = "goat-note-workspace-v1";
 const LEGACY_MEDIA_DB = "scribble-media";
 const LEGACY_MEDIA_STORE = "assets";
+let activeSessionId: string | undefined;
+
+export function setActiveSession(id: string): void { activeSessionId = id; }
+
+export async function removeExpiredSessionNotes(now = Date.now()): Promise<void> {
+  const raw = localStorage.getItem("scribble-session-closures");
+  if (!raw) return;
+  let closures: Record<string, number>;
+  try { closures = JSON.parse(raw) as Record<string, number>; } catch { return; }
+  for (const [sessionId, closedAt] of Object.entries(closures)) {
+    if (sessionId === activeSessionId || now - closedAt < 5 * 60 * 1000) continue;
+    const notes = await libraryDb.notes.where("sessionId").equals(sessionId).toArray();
+    for (const note of notes) await permanentlyDeleteNote(note.id);
+    delete closures[sessionId];
+  }
+  localStorage.setItem("scribble-session-closures", JSON.stringify(closures));
+}
 
 function openLegacyMediaDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -419,6 +436,7 @@ export async function createNote(title = "Untitled note", folderId: string | nul
   });
   const record: NoteRecord = {
     id: document.id,
+    sessionId: activeSessionId,
     title: normalized,
     createdAt: now,
     updatedAt: now,

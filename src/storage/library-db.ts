@@ -36,6 +36,9 @@ export class LibraryDatabase extends Dexie {
       snapshots: "&id,createdAt,noteId",
       meta: "&key",
     });
+    this.version(2).stores({
+      notes: "&id,title,createdAt,updatedAt,folderId,favorite,trashedAt,sessionId,*tags",
+    });
   }
 }
 

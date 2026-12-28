@@ -2257,7 +2257,9 @@ export function CanvasEditor({
   return (
     <section className="canvas-editor" aria-label="Canvas editor" onPaste={handlePaste}>
       <div className={"ribbon"+(expanded?" expanded":"")} role="toolbar" aria-label="Canvas tools">
-        <div className="primary-row">
+        <div className="primary-row" onWheel={event=>{
+          if(Math.abs(event.deltaY)>Math.abs(event.deltaX)){event.currentTarget.scrollLeft+=event.deltaY;event.preventDefault();}
+        }}>
           {renderTools(["select","lasso","pan"])}<i/>
           {renderTools(["pen"])}
           {ink.pens.map((slot,i)=><button key={i} title={(slot.name||"Pen "+(i+1))+" · "+slot.width+" px · "+slot.opacity+"%"} aria-label={"Pen color "+(i+1)}
@@ -2270,7 +2272,9 @@ export function CanvasEditor({
           <button className="square" title="Insert image" aria-label="Insert image" onClick={()=>imageInputRef.current?.click()}><Icon name="image"/></button>
           <input ref={imageInputRef} className="sr-only" type="file" accept="image/png,image/jpeg,image/gif,image/webp" aria-label="Choose image to insert" onChange={handleImageInput}/>
         </div>
-        <div className="geometry-row">
+        <div className="geometry-row" onWheel={event=>{
+          if(Math.abs(event.deltaY)>Math.abs(event.deltaX)){event.currentTarget.scrollLeft+=event.deltaY;event.preventDefault();}
+        }}>
           {renderTools(["line","arrow","rect","circle","ellipse","polygon"])}
           <select title="Polygon sides" aria-label="Drawing polygon sides" value={sides} onChange={e=>{setSides(+e.target.value);setTool("polygon");}}>
             {Array.from({length:14},(_,i)=><option key={i} value={i+3}>N {i+3}</option>)}

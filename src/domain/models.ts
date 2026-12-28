@@ -196,6 +196,7 @@ export type LegacyNoteDocument = z.infer<typeof LegacyNoteSchema>;
 
 export interface NoteRecord {
   id: string;
+  sessionId?: string;
   title: string;
   createdAt: number;
   updatedAt: number;

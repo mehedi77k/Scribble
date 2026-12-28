@@ -21,6 +21,8 @@ import {
   setFavorite,
   trashNote,
   updateNoteMetadata,
+  setActiveSession,
+  removeExpiredSessionNotes,
 } from "../storage/library-repository";
 import { libraryDb } from "../storage/library-db";
 import { migrateLegacyWorkspace } from "../storage/legacy-migration";
@@ -71,6 +73,22 @@ function formatDate(timestamp: number): string {
 
 export function App() {
   useDialogKeys();
+  useEffect(() => {
+    const key = "scribble-session-id";
+    const sessionId = sessionStorage.getItem(key) || crypto.randomUUID();
+    sessionStorage.setItem(key, sessionId);
+    setActiveSession(sessionId);
+    void removeExpiredSessionNotes();
+    const markClosed = () => {
+      const raw = localStorage.getItem("scribble-session-closures");
+      let closures: Record<string, number> = {};
+      try { closures = raw ? JSON.parse(raw) as Record<string, number> : {}; } catch { /* reset */ }
+      closures[sessionId] = Date.now();
+      localStorage.setItem("scribble-session-closures", JSON.stringify(closures));
+    };
+    window.addEventListener("pagehide", markClosed);
+    return () => window.removeEventListener("pagehide", markClosed);
+  }, []);
   const [notes, setNotes] = useState<NoteRecord[]>([]);
   const [folders, setFolders] = useState<FolderRecord[]>([]);
   const [scope, setScope] = useState<Scope>("all");
@@ -437,7 +455,6 @@ export function App() {
         </div>
         <button className="header-library-button theme-button" aria-label="Toggle dark mode" aria-pressed={dark}
           onClick={()=>{const next=dark?"clean-light":"midnight";setTheme(next);localStorage.setItem("scribble-theme",next);localStorage.setItem("workspace-theme",dark?"light":"dark");}} title="Switch light/dark theme"><Icon name={dark?"sun":"moon"}/></button>
-        <label className="theme-quick"><span className="sr-only">Theme</span><select aria-label="Theme" value={theme} onChange={e=>{const next=e.target.value;setTheme(next);localStorage.setItem("scribble-theme",next);localStorage.setItem("workspace-theme",THEMES.find(item=>item.id===next)?.dark?"dark":"light");}}>{THEMES.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
         {!studio && <a className="legacy-editor-link" href="/">Classic view</a>}
       </header>
 

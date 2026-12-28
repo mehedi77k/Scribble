@@ -6,7 +6,7 @@
 .mirror-alert button{margin-left:10px}
 .studio {
  --base:#f8fafc;--line:#d7e0ea;--surface:#fff;--fg:#1a3146;--dim:#52697d;--soft:#eef3f9;--hover:#e4eef8;--blue:#067ba9;--wash:#dbf3ff;--action:#37bcf4;
- --rail:252px;--side:0px;--row:54px;--bar:100px;--right:298px;
+ --rail:252px;--side:0px;--row:54px;--bar:100px;--right:450px;
  height:100dvh;min-height:0;overflow:hidden;font:13px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--fg);background:var(--base);
 }
 .studio.night{--base:#0e1219;--surface:#151a23;--fg:#ebf1fa;--dim:#9caec5;--line:#283140;--soft:#1d2531;--hover:#242f3e;--blue:#46c5fc;--wash:#163448;--action:#3ebff6}
@@ -21,12 +21,11 @@
 .studio .library-header{position:fixed;inset:0 0 auto;z-index:6;height:var(--row);padding:0 15px;gap:12px;border:0;border-bottom:1px solid var(--line);color:var(--fg);background:var(--surface);box-shadow:none}
 .studio .workspace-brand{display:flex;align-items:center;gap:9px;font-size:20px;letter-spacing:-.65px;font-weight:720;color:var(--fg);flex:none;max-width:none;min-width:0}
 .studio .save-indicator{margin:0 0 0 auto;padding:0;background:none;color:var(--dim);font-size:11px;border:0;max-width:92px;line-height:1.15}
+.studio .save-indicator,.studio .theme-button{position:relative;z-index:12}
 .studio .save-indicator span,.storage-line i{width:6px;height:6px;background:#41ccad;border-radius:50%;display:inline-block;flex-shrink:0}
 .studio .save-indicator.failed span{background:#fc8477}
 .studio .save-indicator.saving span{background:#f2bd46}
-.studio .theme-button{margin:0 105px 0 0;padding:0;width:32px;border:0;color:var(--dim);background:none}
-.theme-quick select{max-width:128px;background:var(--soft);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 7px;font-size:12px}
-.theme-quick{display:flex;align-items:center;margin-right:10px}
+.studio .theme-button{margin:0 8px 0 0;padding:0;width:32px;border:0;color:var(--dim);background:none}
 .studio .library-layout.editor-open,.studio .canvas-workspace,.studio .canvas-editor{display:block;min-width:0;min-height:0;height:auto;padding:0;margin:0;border:none;border-radius:0;background:none;overflow:visible;position:static}
 .studio .note-canvas{position:fixed;left:var(--side);top:var(--bar);width:calc(100vw - var(--side));height:calc(100dvh - var(--bar));min-height:0;outline:none}
 .studio .note-canvas:focus-visible{outline:1px solid var(--blue);outline-offset:-1px}
@@ -38,7 +37,8 @@
 .studio .ribbon .square[aria-pressed=true],.studio .geometry-row button[aria-pressed=true],.studio button[aria-expanded=true].square{color:var(--blue);border-color:color-mix(in srgb,var(--blue) 35%,transparent);background:var(--wash)}
 .studio .ribbon:before{content:"";position:fixed;z-index:3;inset:var(--row) 0 auto;height:calc(var(--bar) - var(--row));background:var(--surface);border-bottom:1px solid var(--line)}
 .primary-row,.history-tools,.geometry-row,.document-title,.mode-key {position:fixed;z-index:7;display:flex;align-items:center;gap:3px;scrollbar-width:none}
-.primary-row,.geometry-row{overflow:auto hidden;justify-content:safe center}
+.primary-row,.geometry-row{overflow-x:auto;overflow-y:hidden;justify-content:flex-start;padding-inline:6px;gap:6px;flex-wrap:nowrap}
+.primary-row>* ,.geometry-row>*{flex:0 0 auto}
 .primary-row{left:var(--rail);right:var(--right);top:0;height:calc(var(--row) - 1px)}
 .geometry-row{left:var(--rail);right:100px;top:var(--row);height:calc(var(--bar) - var(--row))}
 .primary-row i,.geometry-row i{flex:0 0 1px;height:20px;background:var(--line);margin:0 7px}
@@ -47,13 +47,14 @@
 .studio .ribbon .swatch[aria-pressed=true]{border:1px solid var(--blue);box-shadow:0 0 0 2px var(--wash)}
 .studio .history-tools{right:219px;top:0;height:var(--row);gap:1px}
 .studio .export-key,.studio .file-pair button.new{background:var(--action);color:#082333;border:0;display:flex;align-items:center;justify-content:center;gap:7px;border-radius:8px;font-size:12px;font-weight:650}
-.studio .export-key{position:fixed;top:10px;right:15px;z-index:7;width:92px;height:34px}
+.studio .export-key{position:fixed;top:10px;right:15px;z-index:20;width:92px;height:34px}
 .studio .export-key:hover,.studio .file-pair button.new:hover{filter:brightness(1.08)}
 .studio .document-title{left:17px;top:var(--row);height:calc(var(--bar) - var(--row));max-width:calc(var(--rail) - 30px);color:var(--dim);gap:9px}
 .studio .document-title h2{min-width:0;margin:0;line-height:1}
 .studio .document-title button{color:var(--fg);font-size:13px;padding:0;max-width:100%;display:block;overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .document-title svg{width:13px}
 .mode-key{right:14px;top:var(--row);height:calc(var(--bar) - var(--row));color:var(--blue)}
+.studio .mode-key{z-index:8}
 .studio :is(.ribbon,.mode-key,.floating) select,.studio .floating input[type=number]{max-width:100%;padding:5px;border-radius:6px;border:1px solid var(--line);font:500 11px "Segoe UI",sans-serif;background:var(--soft);color:var(--fg)}
 .studio .mode-key select{background:var(--wash);color:var(--blue);border-color:transparent}
 .studio .toggle-toolbox,.drawer-shade{display:none}
@@ -142,8 +143,10 @@
 .studio .theme-button{margin-right:30px}
 .studio .history-tools{right:79px}
 .studio .export-key{top:7px}
-.studio .document-title,.studio .mode-key{display:none}
-.studio .primary-row,.studio .geometry-row{left:0;right:0;gap:0;height:45px;top:50px;padding:0 5px;background:var(--surface);border-bottom:1px solid var(--line);scrollbar-width:none}
+.studio .theme-quick{display:none}
+.studio .mode-key{right:104px;top:7px;height:34px;max-width:82px}
+.studio .document-title,.studio .mode-key{display:flex}
+.studio .primary-row,.studio .geometry-row{left:0;right:0;gap:0;height:45px;top:50px;padding:0 5px;background:var(--surface);border-bottom:1px solid var(--line);scrollbar-width:thin;overflow-x:auto}
 .studio .geometry-row{top:95px;right:45px}
 .studio .toggle-toolbox{display:flex;position:fixed;z-index:8;right:0;top:95px;height:44px;width:44px;color:var(--blue)}
 .studio .ribbon button,.studio .ribbon .square,.studio .ribbon .swatch,.studio .explorer button{min-width:44px;min-height:44px}
@@ -206,6 +209,11 @@
 
 .studio .floating.math-pad{right:12px;top:108px;z-index:15;display:grid;width:min(288px,92vw);max-height:calc(100dvh - 172px);overflow:auto;gap:8px;padding:12px}
 .math-pad .keys{display:grid;grid-template-columns:repeat(5,1fr);gap:3px}
+.math-pad .calc-heading,.math-pad .calculator-memory,.math-pad .calculator-science,.math-pad .calculator-bases{display:grid;grid-template-columns:repeat(6,1fr);gap:3px}
+.math-pad .calc-heading strong{grid-column:span 2;align-self:center}
+.math-pad .calculator-bases{grid-template-columns:repeat(4,1fr);align-items:center}
+.math-pad .calculator-bases span{grid-column:span 4;text-align:center;font-size:11px;color:var(--dim)}
+.math-pad .calc-active{color:var(--blue);outline:1px solid var(--blue)}
 .studio .math-pad button{padding:5px;justify-content:center;background:#829ac421;border-radius:6px;min-height:32px}
 .math-pad>div:not(.keys){display:flex;align-items:center;justify-content:space-between}
 .math-pad input,.math-pad output{min-width:0;text-align:right;padding:6px;font-size:17px;overflow-wrap:anywhere}

@@ -16,9 +16,6 @@
         if (import.meta.env.PROD) {
           navigator.serviceWorker.register("/sw.js").then(registration => {
             void registration.update();
-            navigator.serviceWorker.addEventListener("controllerchange", () => {
-              window.location.reload();
-            }, { once: true });
           }).catch(error => console.warn("Offline installation failed", error));
         } else {
           // A production service worker must never pin stale assets during local development.
