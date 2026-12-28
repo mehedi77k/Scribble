@@ -830,7 +830,7 @@ export function CanvasEditor({
   const pendingMediaRef = useRef(new Map<string, Promise<RenderedImage>>());
   const mountedRef = useRef(true);
   const [elements, setElements] = useState<CanvasElement[]>(() => cloneElements(initialElements));
-  const [draft, setDraft] = useState<DrawGesture | null>(null);
+
   const [shapeDraft, setShapeDraft] = useState<CanvasElement | null>(null);
   const [panel,setPanel]=useState<string|null>(null);
   const [expanded,setExpanded]=useState(false);
@@ -874,6 +874,38 @@ export function CanvasEditor({
     window.addEventListener("pagehide",remember);
     return ()=>window.removeEventListener("pagehide",remember);
   },[viewKey,viewport]);
+  const inkLayer=useRef<HTMLCanvasElement>(null);
+  const draftFrame=useRef(0);
+  useEffect(()=>()=>cancelAnimationFrame(draftFrame.current),[]);
+  // Pointer samples stay in the gesture. Repaint just the live stroke once per frame.
+  const setDraft=useCallback((stroke:DrawGesture|null)=>{
+    const layer=inkLayer.current;
+    if(!layer)return;
+    if(!stroke){
+      cancelAnimationFrame(draftFrame.current);
+      draftFrame.current=0;
+      layer.hidden=true;
+      return;
+    }
+    if(draftFrame.current)return;
+    draftFrame.current=requestAnimationFrame(()=>{
+      draftFrame.current=0;
+      const base=canvasRef.current;
+      if(!base)return;
+      if(layer.width!==base.width)layer.width=base.width;
+      if(layer.height!==base.height)layer.height=base.height;
+      const ctx=layer.getContext("2d");
+      if(!ctx)return;
+      layer.hidden=false;
+      ctx.resetTransform();ctx.clearRect(0,0,layer.width,layer.height);
+      const ratio=Math.max(1,window.devicePixelRatio||1);
+      ctx.setTransform(ratio*viewport.zoom,0,0,ratio*viewport.zoom,ratio*viewport.panX,ratio*viewport.panY);
+      const night=!pdf&&(paperTone==="dark"||(!paperTone||paperTone==="auto")&&dark&&!fixed);
+      ctx.fillStyle=ctx.strokeStyle=night&&/^#[01234][0-9a-f][012345][0-9a-f][0-7][0-9a-f]$/i.test(stroke.color)?"#e3ecf6":stroke.color;
+      ctx.lineWidth=stroke.width;ctx.lineCap="round";ctx.lineJoin="round";ctx.globalAlpha=stroke.alpha;
+      paintInk(ctx,stroke.points);
+    });
+  },[viewport,dark,fixed,pdf,paperTone]);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [ink,showInk]=useState(loadInk);
   const currentInk=useRef(ink);
@@ -1269,7 +1301,7 @@ export function CanvasEditor({
         if (background) context.drawImage(background, 0, 0, width, height);
         const night=sheet?.tone==="dark";
         if(night){context.fillStyle="#0e1219";context.fillRect(0,0,width,height);}
-        if(sheet?.template)context.drawImage(await bitmap(sheet.template),0,0,width,height);
+
         if (!pdf && !dims.fixed) {
           const bounds = elementsOnPage.filter(el=>!el.hidden).map(visualBounds).filter((bounds): bounds is NonNullable<typeof bounds> =>
             bounds !== null,
@@ -1289,12 +1321,13 @@ export function CanvasEditor({
         }
         if(!pdf&&dims.fixed){
           const bounds=elementsOnPage.filter(el=>!el.hidden).map(visualBounds).filter(b=>b!==null);
-          if(bounds.some(b=>b.x<=3||b.y<=3||b.right>=width-3||b.bottom>=height-3)){
+          if(bounds.some(b=>b.x<=12||b.y<=12||b.right>=width-12||b.bottom>=height-12)){
             const pad=Math.min(24,Math.max(4,...elementsOnPage.map(e=>e.type==="stroke"?e.width??3:3)));
             const k=Math.min((width-2*pad)/width,(height-2*pad)/height);
             context.translate(width*(1-k)/2,height*(1-k)/2);context.scale(k,k);
           }
         }
+        if(sheet?.template)context.drawImage(await bitmap(sheet.template),0,0,width,height);
         elementsOnPage.forEach(el=>drawElement(context,night&&el.color==="#243747"?{...el,color:"#e3ecf6"}:el,media));
         await checkpoint();
         if(png){
@@ -1606,7 +1639,7 @@ export function CanvasEditor({
       });
       setSelectedIndexes(hits);
     }
-  }, [commitElement, installElements, persist, pushUndo, setTool, sides,mmScale]);
+  }, [commitElement, installElements, persist, pushUndo, setTool, sides,mmScale,setDraft]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1669,7 +1702,7 @@ export function CanvasEditor({
       window.removeEventListener("keyup", handleKeyUp);
       window.removeEventListener("blur", handleBlur);
     };
-  }, [installElements, persist, pushUndo, redo, selectedIndexes, undo, setTool, choosePen, updatePen]);
+  }, [installElements, persist, pushUndo, redo, selectedIndexes, undo, setTool, choosePen, updatePen,setDraft]);
 
   const sceneCache=useRef<{items:CanvasElement[];key:string;canvas:HTMLCanvasElement}|null>(null);
   useEffect(() => {
@@ -1744,13 +1777,6 @@ export function CanvasEditor({
       }
       context.save();context.resetTransform();context.drawImage(cached.canvas,0,0);context.restore();
     }
-    if (draft?.points.length) paint(CanvasElementSchema.parse({
-      type: "stroke",
-      points: draft.points,
-      color: draft.color,
-      width: draft.width,
-      alpha: draft.alpha,
-    }));
     if (shapeDraft) paint(shapeDraft);
     if(guide){
       const a=guide.angle*Math.PI/180;
@@ -1839,7 +1865,7 @@ export function CanvasEditor({
       context.stroke();
     }
     context.restore();
-  }, [pageWidth,pageHeight,backgroundImage,template,paperTone,fixed,nodeGroup,frame, guide, dark, grid, pdf, anglePoints, hoverPoint, selected, tool, trail, paper, boxSelection, draft, elements, mediaRevision, pageNumber, pdfBackground, selectedIndexes, shapeDraft, size, viewport]);
+  }, [pageWidth,pageHeight,backgroundImage,template,paperTone,fixed,nodeGroup,frame, guide, dark, grid, pdf, anglePoints, hoverPoint, selected, tool, trail, paper, boxSelection, elements, mediaRevision, pageNumber, pdfBackground, selectedIndexes, shapeDraft, size, viewport]);
 
   const [snapping, setSnapping] = useState(()=>localStorage.getItem("workspace-snapping")==="on");
   const eventPoint = (event: React.PointerEvent<HTMLCanvasElement>): { screen: Point; world: Point } => {
@@ -2131,7 +2157,7 @@ export function CanvasEditor({
         const last=gesture.points[gesture.points.length-1];
         if(Math.hypot(p.x-last.x,p.y-last.y)>.5/viewport.zoom)gesture.points.push(sample(p,e));
       }
-      setDraft({...gesture});
+      setDraft(gesture);
     } else if (gesture.kind === "erase") {
       const last = gesture.path[gesture.path.length - 1];
       if (Math.hypot(world.x - last.x, world.y - last.y) > 1 / viewport.zoom) {
@@ -2196,10 +2222,12 @@ export function CanvasEditor({
   const selectedFormulaIndex = selectedIndexes.length === 1 &&
     elements[selectedIndexes[0]]?.type === "formula" ? selectedIndexes[0] : null;
   const sheetAction = async (action: string) => {
+    if(isExporting)return;
     await saveQueueRef.current;
     if (!pendingSaveRef.current) await onSheet(action);
   };
   const changePdfPage = async (nextPage: number) => {
+    if(isExporting)return;
     await saveQueueRef.current;
     if (!pendingSaveRef.current) await onPdfPageChange(nextPage);
   };
@@ -2480,6 +2508,7 @@ export function CanvasEditor({
         onPointerCancel={handlePointerCancel} onLostPointerCapture={handlePointerCancel}
         onWheel={handleWheel}
       />
+      <canvas aria-hidden="true" hidden ref={inkLayer} className="live-ink"/>
       {guide && <div className="floating instruments">
         <select aria-label="Instrument" disabled={guide.fixed} value={guide.kind} onChange={e=>setGuide({...guide,kind:e.target.value})}><option>Compass</option><option>Ruler</option></select>
         {(["length","angle","sweep"] as const).map(k=>k==="sweep"&&guide.kind==="Ruler"?null:<label key={k}>{k}<input type="number" disabled={guide.fixed} value={+guide[k].toFixed(2)} onChange={e=>setGuide({...guide,[k]:Math.min(k==="length"?5000:360,Math.max(k==="angle"?-360:1,+e.target.value))})}/></label>)}
@@ -2491,7 +2520,7 @@ export function CanvasEditor({
         <button aria-label="Close instruments" onClick={()=>setGuide(null)}>×</button>
       </div>}
       {calculator && <Calculator close={()=>setCalculator(false)} insert={text=>{commitElement({type:"text",...screenToWorld({x:size.width/3,y:size.height/2},viewport),text,color});setCalculator(false);}}/>}
-      {textAt && <div className="dialog-backdrop"><section role="dialog" aria-label="Add text" className="library-dialog canvas-authoring-dialog">
+      {textAt && <div className="dialog-backdrop"><section role="dialog" aria-modal="true" aria-label="Add text" className="library-dialog canvas-authoring-dialog">
         <form onSubmit={e=>{e.preventDefault();if(!textValue.trim())return;
           const old=editingText===null?undefined:elementsRef.current[editingText];
           const item=CanvasElementSchema.parse({...old,type:"text",...textAt,text:textValue,color:old?.color??color,fontSize,fontFace,url,textWidth});

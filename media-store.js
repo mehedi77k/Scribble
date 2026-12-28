@@ -31,9 +31,12 @@
   window.ScribbleMedia = {
     get: async id => {
       const record = await requestStore("readonly", store => store.get(id));
-      return record ? record.blob : null;
+      return record?.blob instanceof ArrayBuffer ? new Blob([record.blob],{type:record.mediaType}) : record?.blob ?? null;
     },
-    put: (id, blob) => requestStore("readwrite", store => store.put({ id, blob })),
+    put: async (id, blob) => {
+      const bytes=await blob.arrayBuffer();
+      return requestStore("readwrite",store=>store.put({id,blob:bytes,mediaType:blob.type}));
+    },
     delete: id => requestStore("readwrite", store => store.delete(id))
   };
 })();

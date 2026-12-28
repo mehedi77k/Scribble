@@ -1,3 +1,4 @@
+import {forStorage,toBlob} from "./media";
 import {convertGoat} from "./goat";
 import { z } from "zod";
 import { LegacyNoteSchema, type NoteRecord } from "../domain/models";
@@ -36,7 +37,7 @@ export async function libraryBlob(legacy=false,noteId?:string,draft?:{page:numbe
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result));
       reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(asset.blob);
+      reader.readAsDataURL(toBlob(asset));
     });
     media.push({id: asset.id, data});
   }
@@ -124,11 +125,12 @@ export async function restoreLibrary(file: File) {
   });
   if (!window.confirm(goat?.preview??"Restore " + records.length + " notes, " + data.folders.length +
     " folders and " + assets.size + " attachments into a new folder? Existing notes will be kept.")) return;
+  const stored=await Promise.all([...new Set(assets.values())].map(async item=>({...item,blob:await forStorage(item.blob)})));
   await db.transaction("rw", [db.folders,db.assets,db.notes,db.pages,db.objects,db.assetLinks], async () => {
     await db.folders.add({id:root,name:(goat?"GOAT ":"Restored ") + new Date(now).toISOString(),parentId:null,createdAt:now,updatedAt:now});
     for (const f of data.folders) await db.folders.add({id:folderIds.get(f.id)!, name:f.name,
       parentId:folderIds.get(f.parentId ?? "") ?? root, createdAt:now, updatedAt:now});
-    await db.assets.bulkAdd([...new Set(assets.values())]);
+    await db.assets.bulkAdd(stored);
     await db.notes.bulkAdd(records);
     for (const record of records) {
       const { pages, objects } = pageProjections(record);

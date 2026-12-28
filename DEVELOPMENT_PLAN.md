@@ -1,5 +1,7 @@
 # Development Plan
 
+See [Workspace release checks](docs/Workspace-release.md) for the current implementation, verification commands, offline behavior and outstanding device tests. The phase descriptions below record the original migration goals.
+
 This plan moves the current local-first Scribble editor toward the Engineering & Academic Note requirements without replacing working behavior in one step. The current editor stays available at `/` while the React/TypeScript app is developed at `/workspace.html`.
 
 ## Phase 0 — Architecture and build foundation
@@ -28,10 +30,10 @@ This plan moves the current local-first Scribble editor toward the Engineering &
 
 ## Phase 2 — Canvas engine migration
 
-- **Status: in progress.** The React workspace now has a Canvas 2D editor with pen, highlighter, whole-object eraser, selection/move, pan, zoom, undo/redo, keyboard shortcuts, and transactional IndexedDB persistence.
+- **Status: implemented with device verification pending.** The React workspace now has a Canvas 2D editor with pen, highlighter, whole-object eraser, selection/move, pan, zoom, undo/redo, keyboard shortcuts, and transactional IndexedDB persistence.
 - Existing notes open in the canvas without dropping unsupported objects on save. PDF-backed notes and unsupported image/formula/graph/angle rendering are explicitly identified rather than silently flattened or discarded.
 - Coordinate tests cover 50%, 100%, and 200% zoom; browser tests cover drawing, undo/redo, zoom, reload persistence, and continued access to the legacy route.
-- Still outstanding before phase completion: broader touch/stylus validation, PDF/page handling, unsupported object rendering, and a reviewed legacy synchronization strategy.
+- PDF and page handling, simulated pressure, touch cancellation and sync-conflict checks are implemented. Physical pen and palm-rejection checks remain open. GOAT import reports unsupported objects before confirmation.
 
 **Exit criteria:** drawing positions agree at 50%, 100%, and 200%; committed content survives reload; undo/redo, selection, pan, and gesture cancellation work across supported input devices; unsupported content and legacy synchronization have explicit tested behavior.
 

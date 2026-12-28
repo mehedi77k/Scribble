@@ -252,7 +252,7 @@ test("renders PDF backgrounds and saves annotations independently per page", asy
       document: Record<string, unknown>;
     };
     const pdfId = "two-page-test-pdf";
-    const blob = new Blob([new Uint8Array(pdfBytes)], { type: "application/pdf" });
+    const blob = new Uint8Array(pdfBytes).buffer;
     const now = Date.now();
     const document = {
       ...record.document,
@@ -397,6 +397,7 @@ test("migrates legacy note metadata and a referenced image without removing the 
     const image = await new Promise<Blob>((resolve, reject) => {
       imageCanvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Could not encode the test image.")));
     });
+    const storedImage=/AppleWebKit/.test(navigator.userAgent)&&!navigator.userAgent.includes("Chrome")?await image.arrayBuffer():image;
     await new Promise<void>((resolve, reject) => {
       const request = indexedDB.open("scribble-media", 1);
       request.onupgradeneeded = () => request.result.createObjectStore("assets", { keyPath: "id" });
@@ -404,7 +405,7 @@ test("migrates legacy note metadata and a referenced image without removing the 
       request.onsuccess = () => {
         const database = request.result;
         const transaction = database.transaction("assets", "readwrite");
-        transaction.objectStore("assets").put({ id: "legacy-e2e-image", blob: image });
+        transaction.objectStore("assets").put({ id: "legacy-e2e-image", blob:storedImage,mediaType:"image/png" });
         transaction.oncomplete = () => {
           database.close();
           resolve();
@@ -443,7 +444,7 @@ test("migrates legacy note metadata and a referenced image without removing the 
     const createdAt = "createdAt" in noteRecord && typeof noteRecord.createdAt === "number"
       ? noteRecord.createdAt
       : null;
-    const blob = "blob" in assetRecord && assetRecord.blob instanceof Blob ? assetRecord.blob : null;
+    const blob = "blob" in assetRecord && assetRecord.blob instanceof Blob ? assetRecord.blob : "blob" in assetRecord && assetRecord.blob instanceof ArrayBuffer && "mediaType" in assetRecord ? new Blob([assetRecord.blob],{type:String(assetRecord.mediaType)}) : null;
     return {
       noteTitle,
       createdAt,
@@ -483,6 +484,7 @@ test("migrates legacy note metadata and a referenced image without removing the 
   expect(saved.map(element => (element as { type: string }).type)).toEqual([
     "image", "formula", "graph", "angle", "stroke",
   ]);
+  await expect(page.locator('.save-indicator')).toContainText(/Saved/i);
   const synchronizedNote = await page.evaluate(() => {
     const notes = JSON.parse(localStorage.getItem("scribble-workspace-v1") ?? "[]");
     return notes.find((note: { id?: string }) => note.id === "legacy-e2e-note");
@@ -584,14 +586,18 @@ test("restores a library with folders, multiple pages and an image in a clean pr
   try {
     await fresh.goto(page.url());
     fresh.on("dialog",dialog => dialog.accept());
-    await fresh.locator("#library-file").setInputFiles(await backup.path());
+    await fresh.locator("#library-file").setInputFiles({name:"restored.anote",mimeType:"application/json",buffer:await readFile(await backup.path())});
     await expect(fresh.getByRole("button",{name:"Mechanics",exact:true})).toBeVisible();
     await fresh.locator('[aria-label^="Open canvas"]').click();
     await fresh.getByRole("button",{name:"Previous page"}).click();
+    await expect(fresh.getByText("Page 1 / 2")).toBeVisible();
+    await expect(fresh.locator(".save-indicator")).toContainText(/saved/i);
     await expect.poll(() => savedElements(fresh)).toMatchObject([{type:"image"}]);
-    const download = fresh.waitForEvent("download");
+    const download = fresh.waitForEvent("download",{timeout:25000});
     await fresh.getByRole("button",{name:"Export",exact:true}).click();
-    await fresh.getByText("Export PDF").click();
+    await fresh.getByRole("button",{name:"Export PDF",exact:true}).click();
+    await expect(fresh.locator(".task-progress")).toHaveCount(0);
+    await expect(fresh.locator(".error-banner")).toHaveCount(0);
     expect((await readFile(await (await download).path())).toString("latin1")).toContain("/Count 2");
   } finally { await fresh.close(); }
 });
@@ -928,6 +934,10 @@ test("IndexedDB quota offers retry without losing the draft",async({page})=>{
   await board.click({position:{x:135,y:155}});
   await expect(page.getByText("Retry save / sync")).toBeVisible();
   expect(await savedElementCount(page)).toBe(0);
+  const recovery=page.waitForEvent("download");
+  await page.getByText("Download recovery copy").click();
+  const draft=JSON.parse(await readFile(await (await recovery).path(),"utf8"));
+  expect(draft.notes[0].elements).toHaveLength(1);
   await page.getByText("Retry save / sync").click();
   await expect.poll(()=>savedElementCount(page)).toBe(1);
   await expect(page.getByText("Retry save / sync")).toHaveCount(0);
@@ -1129,7 +1139,7 @@ test("P2 GOAT preview, cancellation, repeated imports and isolated single export
   await page.locator(".file-link").filter({hasText:"Study"}).first().click();
   const download=page.waitForEvent("download");
   await page.getByRole("button",{name:"Export",exact:true}).click();
-  await page.getByText("Export this note").click();
+  await page.getByRole("button",{name:"Export this note",exact:true}).click();
   const doc=JSON.parse(await readFile(await (await download).path(),"utf8"));
   expect(doc.notes).toHaveLength(1);expect(doc.notes[0].sheets).toHaveLength(2);
   expect(doc.notes[0].elements).toMatchObject([{text:"বাংলা"},{type:"stroke"},{hidden:true}]);
@@ -1201,15 +1211,15 @@ test("Release page layouts, template validation, deletion, undo and navigation",
    const q=db.transaction("notes").objectStore("notes").getAll();
    return new Promise(ok=>{q.onsuccess=()=>ok(q.result[0].document.sheets?.[0]?.width);});
  })).toBe(640);
- await page.keyboard.press("Escape");await click("Add page");await click("Page settings");
+ await page.keyboard.press("Escape");await click("Add page");await expect(page.getByText("Page 2 / 2")).toBeVisible();await click("Page settings");
  await expect(page.getByText("Remove template")).toBeVisible();
- await click("Open page 1");await expect.poll(()=>savedElementCount(page)).toBe(1);
+ await click("Open page 1");await expect(page.getByText("Page 1 / 2")).toBeVisible();await expect.poll(()=>savedElementCount(page)).toBe(1);
  await click("Undo");await expect.poll(()=>savedElementCount(page)).toBe(0);await click("Redo");
  await expect.poll(()=>savedElementCount(page)).toBe(1);
  await click("Page settings");page.once("dialog",d=>d.accept());await click("Delete page");
  await expect(page.getByText("Page 1 / 1")).toBeVisible();
  await expect.poll(()=>savedElementCount(page)).toBe(0);
- await click("Page settings");await click("Undo page deletion");
+ await click("Page settings");await click("Undo page deletion");await expect(page.getByText("Page 1 / 2")).toBeVisible();
  await expect.poll(()=>savedElementCount(page)).toBe(1);
  await click("Page settings");await click("Fit width");await expect(page.locator(".zoom-readout")).not.toHaveText("100%");
 });
@@ -1249,4 +1259,119 @@ test("Release online install, offline reload, PDF search, annotation and downloa
  await page.reload();await expect(page.getByText("Page 2 / 2")).toBeVisible();
  await click("Export");const d=page.waitForEvent("download");await click("Export PDF");
  expect((await d).suggestedFilename()).toContain("offline.pdf");
+});
+
+test("Release keyboard dialogs, offline help, accent and panel access",async({page})=>{
+ await page.goto("/workspace.html");
+ const board=page.getByLabel("Editable note canvas");
+ await board.focus();await page.keyboard.press("?");
+ const help=page.getByRole("dialog",{name:"Scribble · Offline help"});
+ await expect(help).toBeVisible();
+ await page.keyboard.press("Escape");await expect(help).toBeHidden();
+ await page.getByLabel("Accent").selectOption("mint");
+ await page.reload();await expect(page.getByLabel("Accent")).toHaveValue("mint");
+ const graph=page.getByRole("button",{name:"Graph",exact:true});
+ await graph.focus();await page.keyboard.press("Enter");
+ await expect(page.getByRole("dialog")).toBeVisible();
+ await page.keyboard.press("Shift+Tab");
+ expect(await page.evaluate(()=>!!document.activeElement?.closest('[role="dialog"]'))).toBeTruthy();
+ await page.keyboard.press("Escape");await expect(graph).toBeFocused();
+ await board.focus();await page.keyboard.press("b");await expect(page.getByLabel("Explorer",{exact:true})).toBeHidden();
+ await page.keyboard.press("b");await expect(page.getByLabel("Explorer",{exact:true})).toBeVisible();
+});
+
+test("Release layer order, transformed fill and page border print",async({page})=>{
+ const {drag,click,tap}=await drawingBoard(page);
+ await page.getByLabel("Canvas mode").selectOption("a4");
+ await expect(page.getByLabel("Canvas mode")).toHaveValue("a4");
+ await click("Rectangle");await drag([80,100],[250,220]);await click("Rotate selection 90 degrees");
+ await click("Fill boundary");await click("Line");await drag([100,150],[400,150]);
+ await click("Send to back");
+ await expect.poll(()=>savedElements(page)).toMatchObject([{type:"line"},{type:"rect",fillColor:"#243747",transform:[0,1,-1,0]}]);
+ await click("Pen");await tap(1,280);
+ await expect.poll(()=>savedElementCount(page)).toBe(3);
+ const file=page.waitForEvent("download");await click("Export");await click("Export PNG");
+ const image=await readFile(await (await file).path());
+ const visible=await page.evaluate(async data=>{
+   const img=new Image();img.src="data:image/png;base64,"+data;await img.decode();
+   const canvas=document.createElement("canvas");canvas.width=img.width;canvas.height=img.height;
+   const ctx=canvas.getContext("2d")!;ctx.drawImage(img,0,0);
+   const px=ctx.getImageData(0,250,30,60).data;return px.some((v,i)=>i%4===0&&v<150);
+ },image.toString("base64"));
+ expect(visible).toBeTruthy();
+});
+
+test("Release PDF template, all presets and repeated page template restore",async({page})=>{
+ const {click}=await drawingBoard(page);
+ await click("Page settings");
+ const size=page.getByLabel("Page size",{exact:true});
+ for(const option of ["letter","wide","slide","landscape","a4"]){
+   await size.selectOption(option);await click("Apply layout");
+   await expect.poll(()=>page.evaluate(async()=>{
+     const db=await new Promise<IDBDatabase>(ok=>{const q=indexedDB.open("engineering-academic-note");q.onsuccess=()=>ok(q.result);});
+     const q=db.transaction("notes").objectStore("notes").getAll();
+     return new Promise(ok=>{q.onsuccess=()=>{db.close();ok(q.result[0].document.sheets?.[0].format);};});
+   })).toBe(option);
+ }
+ page.once("dialog",d=>d.accept("2"));
+ await page.locator(".template-file input").setInputFiles({name:"page.pdf",mimeType:"application/pdf",buffer:Buffer.from(createTwoPagePdf())});
+ await expect(page.getByText("Remove template")).toBeVisible();
+ await page.getByLabel("Repeat on all pages").check();page.once("dialog",d=>d.accept());await click("Apply layout");
+ await page.keyboard.press("Escape");await click("Add page");await expect(page.getByText("Page 2 / 2")).toBeVisible();
+ const f=page.waitForEvent("download");await click("Export");await click("Export this note");
+ const data=await readFile(await (await f).path());const backup=JSON.parse(data.toString());
+ expect(backup.media).toHaveLength(1);
+ expect(backup.notes[0].sheets[0].template).toBe(backup.notes[0].sheets[1].template);
+ page.once("dialog",d=>d.accept());
+ await page.locator("#restore-file").setInputFiles({name:"copy.anote",mimeType:"application/json",buffer:data});
+ await expect(page.locator(".file-row")).toHaveCount(2);
+});
+
+test("Release interrupted backup keeps the original file",async({page})=>{
+ await page.addInitScript(()=>{
+   let content="original";
+   const file={createWritable:async()=>({
+     write:async()=>{throw Error("Interrupted write");},close:async()=>{content="lost";},abort:async()=>{localStorage.setItem("abort-result",content);}
+   })};
+   Object.defineProperty(window,"showDirectoryPicker",{value:async()=>({getFileHandle:async()=>file})});
+ });
+ await page.goto("/workspace.html?library");
+ await page.getByText("Create your first note").click();
+ await page.locator(".file-actions summary").click();page.once("dialog",d=>d.accept());
+ await page.getByText("Save to folder").click();
+ await expect.poll(()=>page.evaluate(()=>localStorage.getItem("abort-result"))).toBe("original");
+ await expect(page.locator(".note-card")).toHaveCount(1);
+});
+
+test("Release invalid PDF and cancelled import keep the current note",async({page})=>{
+ await page.goto("/workspace.html");
+ await expect(page.locator(".file-row")).toHaveCount(1);
+ const input=page.locator("#workspace-pdf");
+ await input.setInputFiles({name:"bad.pdf",mimeType:"application/pdf",buffer:Buffer.from("Invalid PDF")});
+ await expect(page.locator('[role="alert"]').first()).toBeVisible();
+ await expect(page.locator(".file-row")).toHaveCount(1);
+ await page.evaluate(()=>{
+   const read=File.prototype.arrayBuffer;
+   File.prototype.arrayBuffer=async function(){
+     await new Promise(ok=>setTimeout(ok,1400));return read.call(this);
+   };
+ });
+ await input.setInputFiles({name:"cancel.pdf",mimeType:"application/pdf",buffer:Buffer.from(createTwoPagePdf())});
+ await page.getByRole("button",{name:"Cancel import"}).click();
+ await expect(page.locator(".task-progress")).toHaveCount(0);
+ await expect(page.locator(".file-row")).toHaveCount(1);
+ await expect(page.locator(".document-title")).toContainText("Quick Note");
+});
+
+test("Release live stroke is visible before commit and removed by Escape",async({page})=>{
+ await page.goto("/workspace.html");
+ const board=page.locator(".note-canvas"),overlay=page.locator(".live-ink");
+ await expect(board).toBeVisible();const b=(await board.boundingBox())!;
+ await page.mouse.move(b.x+40,b.y+100);await page.mouse.down();
+ await page.mouse.move(b.x+250,b.y+100,{steps:12});
+ await expect(overlay).toBeVisible();
+ await expect.poll(()=>overlay.evaluate(el=>(el as HTMLCanvasElement).getContext("2d")!.getImageData(150,100,1,1).data[3])).toBeGreaterThan(100);
+ await page.keyboard.press("Escape");await page.mouse.up();
+ await expect(overlay).toBeHidden();
+ expect(await savedElementCount(page)).toBe(0);
 });

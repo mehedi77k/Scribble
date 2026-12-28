@@ -1,3 +1,4 @@
+import {WorkspaceHelp,useDialogKeys} from "./WorkspaceHelp";
 import {FolderSync} from "../storage/FolderSync";
 import { Icon } from "../Icon";
 import * as pdfjs from "pdfjs-dist";
@@ -36,6 +37,15 @@ type FolderDialogState =
   | { kind: "rename"; folderId: string }
   | { kind: "move"; folderId: string };
 
+const THEMES = [
+  { id: "clean-light", label: "Clean Light", dark: false },
+  { id: "midnight", label: "Midnight", dark: true },
+  { id: "obsidian", label: "Obsidian", dark: true },
+  { id: "nordic", label: "Nordic Slate", dark: true },
+  { id: "warm", label: "Warm Charcoal", dark: true },
+  { id: "blueprint", label: "Blueprint", dark: true },
+] as const;
+
 function messageFor(error: unknown): string {
   return error instanceof Error ? error.message : "The library operation failed.";
 }
@@ -60,11 +70,14 @@ function formatDate(timestamp: number): string {
 }
 
 export function App() {
+  useDialogKeys();
   const [notes, setNotes] = useState<NoteRecord[]>([]);
   const [folders, setFolders] = useState<FolderRecord[]>([]);
   const [scope, setScope] = useState<Scope>("all");
   const [warning,setWarning]=useState("");
-  const [dark,setDark]=useState(()=>localStorage.getItem("workspace-theme")!=="light");
+  const [theme,setTheme]=useState(()=>localStorage.getItem("scribble-theme")||
+    (localStorage.getItem("workspace-theme")==="light"?"clean-light":"midnight"));
+  const dark=THEMES.find(item=>item.id===theme)?.dark ?? true;
   const [sidebar,setSidebar]=useState(()=>window.innerWidth>=960 && localStorage.getItem("scribble-sidebar")!=="closed");
   const [filter,setFilter]=useState("");
   const [pinned,setPinned]=useState(false);
@@ -406,7 +419,7 @@ export function App() {
           : folders.find(folder => folder.id === scope.slice("folder:".length))?.name ?? "Folder";
 
   return (
-    <div data-accent={accent} className={"library-app"+(dark?" night":"")+(studio?" studio":"")+(studio && sidebar?" explorer-open":"")}>
+    <div data-accent={accent} data-theme={theme} className={"library-app"+(dark?" night":"")+(studio?" studio":"")+(studio && sidebar?" explorer-open":"")}>
       {importing&&<div className="floating task-progress"><span role="status">{importing.status}</span><button onClick={importing.cancel}>Cancel import</button></div>}
       <input hidden id="workspace-pdf" type="file" accept=".pdf,application/pdf" aria-label="Choose PDF"
         onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file) void runAction(()=>importPdf(file));}}/>
@@ -423,15 +436,16 @@ export function App() {
                 : saveState === "offline" || !online ? "Offline · saved locally" : "Saved"}
         </div>
         <button className="header-library-button theme-button" aria-label="Toggle dark mode" aria-pressed={dark}
-          onClick={()=>{setDark(!dark);localStorage.setItem("workspace-theme",dark?"light":"dark");}} title="Switch theme"><Icon name={dark?"sun":"moon"}/></button>
+          onClick={()=>{const next=dark?"clean-light":"midnight";setTheme(next);localStorage.setItem("scribble-theme",next);localStorage.setItem("workspace-theme",dark?"light":"dark");}} title="Switch light/dark theme"><Icon name={dark?"sun":"moon"}/></button>
+        <label className="theme-quick"><span className="sr-only">Theme</span><select aria-label="Theme" value={theme} onChange={e=>{const next=e.target.value;setTheme(next);localStorage.setItem("scribble-theme",next);localStorage.setItem("workspace-theme",THEMES.find(item=>item.id===next)?.dark?"dark":"light");}}>{THEMES.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
         {!studio && <a className="legacy-editor-link" href="/">Classic view</a>}
       </header>
 
       {warning && <div className="mirror-alert" role="alert">{warning}<button onClick={()=>setWarning("")}>Dismiss</button></div>}
       <div className={`library-layout${view === "editor" ? " editor-open" : ""}`}>
-        {studio && sidebar && <>
-          <button className="drawer-shade" aria-label="Close notes" onClick={toggleExplorer}/>
-          <aside className="explorer" aria-label="Explorer">
+        {studio && <>
+          {sidebar&&<button className="drawer-shade" aria-label="Close notes" onClick={toggleExplorer}/>}
+          <aside className="explorer" hidden={!sidebar} aria-label="Explorer">
             <div className="explorer-title"><strong>Explorer</strong><button className="square" aria-label="Open library" title="Library & folders" disabled={busy||blocked} onClick={goLibrary}><Icon name="book"/></button></div>
             <div className="file-pair">
               <button className="new" aria-label="New note" disabled={busy||blocked} onClick={createAndOpen}><Icon name="plus"/>New note</button>
@@ -457,7 +471,9 @@ export function App() {
               </details>}
             </div>
             <footer>
+              <label className="accent-picker">Theme<select aria-label="Theme" value={theme} onChange={e=>{setTheme(e.target.value);try{localStorage.setItem("scribble-theme",e.target.value);localStorage.setItem("workspace-theme",THEMES.find(item=>item.id===e.target.value)?.dark?"dark":"light");}catch{/* session */}}}>{THEMES.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
               <label className="accent-picker">Accent<select value={accent} onChange={e=>{setAccent(e.target.value);try{localStorage.setItem("scribble-accent",e.target.value);}catch{/* session */}}}><option value="sky">Sky</option><option value="mint">Mint</option><option value="violet">Violet</option><option value="amber">Amber</option></select></label>
+              <WorkspaceHelp/>
               <FolderSync/>
               <button className="visit-library" disabled={busy||blocked} onClick={goLibrary}><Icon name="folder"/> Library &amp; folders <span>↗</span></button>
               <div className="file-pair"><button disabled={busy||blocked} onClick={()=>document.getElementById("restore-file")?.click()} title="Import GOAT Note, .anote or JSON"><Icon name="upload"/>Import</button>
@@ -630,7 +646,7 @@ export function App() {
                   pdf={activeNote.document.pdf}
                   sheets={activeNote.document.sheets}
                   onSheet={async action => {
-                    try { await changeSheet(activeNote.id, action); }
+                    try { await changeSheet(activeNote.id, action,action==="delete"||action==="restore"||action.startsWith("layout:")?activeNote.updatedAt:undefined); }
                     catch (err) { setError(messageFor(err)); }
                     finally { await refreshLibrary(); }
                   }}

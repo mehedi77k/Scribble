@@ -236,7 +236,7 @@ export interface ObjectRecord {
 
 export interface AssetRecord {
   id: string;
-  blob: Blob;
+  blob: Blob | ArrayBuffer;
   mediaType: string;
   createdAt: number;
 }

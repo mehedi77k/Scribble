@@ -1,3 +1,4 @@
+import {forStorage,toBlob} from "./media";
 import { libraryDb } from "./library-db";
 import {
   LegacyNoteSchema,
@@ -49,7 +50,7 @@ function readLegacyMedia(mediaId: string): Promise<Blob> {
       const assetRequest = transaction.objectStore(LEGACY_MEDIA_STORE).get(mediaId);
       assetRequest.onsuccess = () => {
         database.close();
-        const blob = assetRequest.result?.blob;
+        const blob = assetRequest.result?toBlob(assetRequest.result):null;
         if (!blob || typeof blob.arrayBuffer !== "function" ||
             typeof blob.type !== "string" || typeof blob.size !== "number") {
           reject(new Error(`Legacy media attachment ${mediaId} is missing or invalid.`));
@@ -180,7 +181,7 @@ export async function migrateLegacyWorkspace(): Promise<MigrationResult> {
     const blob = await readLegacyMedia(mediaId);
     assetRecords.push({
       id: mediaId,
-      blob,
+      blob:await forStorage(blob),
       mediaType: blob.type || "application/octet-stream",
       createdAt: Date.now(),
     });

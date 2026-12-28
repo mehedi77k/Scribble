@@ -63,3 +63,12 @@ describe("restricted graph construction", () => {
     }, { x: 0, y: 0 }, "#000000")).toThrow(/ranges must be finite/i);
   });
 });
+
+it("keeps pole branches separate and scales manual points",()=>{
+ const graph=createGraphElement({type:"cartesian",expression:"1/x",secondExpression:"",series:"x^2+y^2=1",pointTable:"0,0; 1,1",domainMin:-2,domainMax:2,yMin:-2,yMax:2},{x:0,y:0},"#123456");
+ if(graph.type!=="graph")throw Error("Missing graph");
+ expect(graph.paths.length).toBeGreaterThan(1);
+ expect(graph.paths.every(path=>path.every(p=>p.x<260)||path.every(p=>p.x>260))).toBe(true);
+ expect(graph.markers).toEqual([{x:260,y:180},{x:390,y:90}]);
+ expect(graph.curves?.[0].length).toBeGreaterThan(50);
+});

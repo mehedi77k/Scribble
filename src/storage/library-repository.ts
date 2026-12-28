@@ -1,3 +1,4 @@
+import {forStorage,toBlob} from "./media";
 import { pageProjections } from "./legacy-migration";
 import { libraryDb } from "./library-db";
 import {
@@ -51,7 +52,7 @@ async function syncLegacyMedia(document: NoteRecord["document"]): Promise<void> 
   const blobs = await Promise.all([...collectDocumentMedia(document)].map(async id => {
     const asset = await libraryDb.assets.get(id);
     if (!asset) throw new Error(`Referenced media ${id} is missing from workspace storage.`);
-    return { id, blob: asset.blob };
+    return {id,blob:asset.blob,mediaType:asset.mediaType};
   }));
   if (!blobs.length) return;
   const database = await openLegacyMediaDatabase();
@@ -172,7 +173,8 @@ export async function getPageElements(noteId: string, pageNumber = 1): Promise<C
 }
 
 export async function getAssetBlob(mediaId: string): Promise<Blob | undefined> {
-  return (await libraryDb.assets.get(mediaId))?.blob;
+  const asset=await libraryDb.assets.get(mediaId);
+  return asset?toBlob(asset):undefined;
 }
 
 export async function saveAssetBlob(blob: Blob): Promise<string> {
@@ -180,7 +182,7 @@ export async function saveAssetBlob(blob: Blob): Promise<string> {
   const id = crypto.randomUUID();
   await libraryDb.assets.add({
     id,
-    blob,
+    blob:await forStorage(blob),
     mediaType: blob.type || "application/octet-stream",
     createdAt: Date.now(),
   });
@@ -401,6 +403,7 @@ export async function createNote(title = "Untitled note", folderId: string | nul
     throw new Error("The destination folder no longer exists.");
   }
   const now = Date.now();
+  const storedFile=attachment?await forStorage(attachment.file):undefined;
   const mediaId=attachment ? crypto.randomUUID() : null;
   const document = LegacyNoteSchema.parse({
     id: crypto.randomUUID(),
@@ -427,8 +430,8 @@ export async function createNote(title = "Untitled note", folderId: string | nul
     document,
   };
   await libraryDb.transaction("rw", libraryDb.notes, libraryDb.pages, libraryDb.assets, libraryDb.assetLinks, async () => {
-    if(attachment && mediaId){
-      await libraryDb.assets.add({id:mediaId,blob:attachment.file,mediaType:"application/pdf",createdAt:now});
+    if(storedFile && mediaId){
+      await libraryDb.assets.add({id:mediaId,blob:storedFile,mediaType:"application/pdf",createdAt:now});
       await libraryDb.assetLinks.add({ownerId:record.id,ownerType:"note",assetId:mediaId});
     }
     await libraryDb.notes.add(record);
