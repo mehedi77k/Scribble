@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { copyFileSync, cpSync, createReadStream, statSync } from "node:fs";
+import { cpSync, createReadStream, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
@@ -62,9 +62,7 @@ export default defineConfig({
       },
       closeBundle() {
         cpSync("vendor", "dist/vendor", { recursive: true });
-        copyFileSync("app.js", "dist/app.js");
-        copyFileSync("media-store.js", "dist/media-store.js");
-        copyFileSync("mathjax-config.js", "dist/mathjax-config.js");
+        cpSync("legacy", "dist/legacy", { recursive: true });
         const files = readdirSync("dist", { recursive: true, encoding: "utf8" })
           .filter(path => path !== "sw.js" && statSync(resolve("dist", path)).isFile())
           .map(path => "/" + path.replaceAll("\\", "/"))

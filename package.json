@@ -12,7 +12,7 @@
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4291 --strictPort",
     "build:vendor": "node scripts/build-vendor.js",
-    "check": "node --check app.js"
+    "check": "node --check legacy/app.js"
   },
   "dependencies": {
     "dexie": "^4.4.7",

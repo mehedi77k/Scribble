@@ -52,7 +52,7 @@ Vite opens `/workspace.html`. The workspace provides a notebook library (nested 
 
 Existing Scribble notes and referenced PDF/image attachments are copied into the workspace database on first open; the original legacy browser data is retained. Migrated images, formulas, graphs, geometry objects, and PDF pages are rendered in the workspace. PDF page annotations are saved separately, and canvas/PDF edits are mirrored to legacy browser storage when possible; newer legacy edits are protected from overwrite. The workspace also mirrors title, tags, favorite state and folder references. Folder organization is managed in the workspace. The **Legacy editor** link opens `/` for compatibility.
 
-The repository validation commands are `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:e2e`, and `npm run build`. `npm run check` continues to syntax-check the legacy `app.js`.
+The repository validation commands are `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:e2e`, and `npm run build`. `npm run check` syntax-checks `legacy/app.js`.
 
 ### Start the website
 
@@ -140,12 +140,10 @@ The legacy editor stores note metadata and annotation objects in browser `localS
 | Path | Purpose |
 | --- | --- |
 | `index.html` | Application structure, dialogs, controls, and local library scripts. |
-| `styles.css` | Visual system and responsive layout. |
-| `app.js` | Note state, canvas renderer, tools, PDF/image/formula/graph behavior, and backup/export. |
+| `legacy/` | Classic editor shell, responsive styles, media storage, and MathJax configuration. |
 | `workspace.html` | Vite entry point for the React notebook workspace. |
 | `src/` | React app, typed domain/storage, workspace canvas editor, and coordinate utilities. |
 | `tests/` | Unit tests and Playwright browser coverage for both app routes. |
-| `media-store.js` | IndexedDB storage for binary attachments. |
 | `scripts/browser-engines.js` | Browser bundle entry for PDF.js and math.js. |
 | `scripts/build-vendor.js` | Copies/builds self-hosted libraries, workers, fonts, maps, and licenses into `vendor/`. |
 | `vendor/` | Generated browser libraries and their license files; include it when publishing. |
@@ -158,7 +156,7 @@ Node.js and npm are required only to rebuild the local browser libraries:
 ```powershell
 npm install
 npm run build:vendor
-node --check app.js
+node --check legacy/app.js
 ```
 
 Commit `vendor/` along with the site files so that a static deployment works without installing packages. `node_modules/` is excluded by `.gitignore`. To publish on GitHub Pages, push the project to GitHub, select **Settings → Pages → Deploy from a branch**, and publish the branch's repository root.
