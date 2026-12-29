@@ -1101,8 +1101,17 @@ export function CanvasEditor({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const updateSize = (width: number, height: number) => {
+      setSize({ width: Math.max(1, width), height: Math.max(1, height) });
+    };
+    if (typeof ResizeObserver === "undefined") {
+      const update = () => updateSize(canvas.clientWidth || canvas.width, canvas.clientHeight || canvas.height);
+      update();
+      window.addEventListener("resize", update);
+      return () => window.removeEventListener("resize", update);
+    }
     const observer = new ResizeObserver(([entry]) => {
-      setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+      updateSize(entry.contentRect.width, entry.contentRect.height);
     });
     observer.observe(canvas);
     return () => observer.disconnect();

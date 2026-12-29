@@ -124,7 +124,8 @@ export function App() {
     const initialize = async () => {
       try {
         await libraryDb.open();
-        const direct = location.pathname.endsWith("/workspace.html") && !new URLSearchParams(location.search).has("library");
+        const direct = ((import.meta.env.PROD && location.pathname === "/") || location.pathname.endsWith("/workspace.html")) &&
+          !new URLSearchParams(location.search).has("library");
         const prepare = async () => {
           if(cancelled)return;
           try { await migrateLegacyWorkspace(); }
@@ -455,7 +456,7 @@ export function App() {
         </div>
         <button className="header-library-button theme-button" aria-label="Toggle dark mode" aria-pressed={dark}
           onClick={()=>{const next=dark?"clean-light":"midnight";setTheme(next);localStorage.setItem("scribble-theme",next);localStorage.setItem("workspace-theme",dark?"light":"dark");}} title="Switch light/dark theme"><Icon name={dark?"sun":"moon"}/></button>
-        {!studio && <a className="legacy-editor-link" href="/">Classic view</a>}
+        {!studio && <a className="legacy-editor-link" href="/classic">Classic view</a>}
       </header>
 
       {warning && <div className="mirror-alert" role="alert">{warning}<button onClick={()=>setWarning("")}>Dismiss</button></div>}
@@ -499,7 +500,7 @@ export function App() {
                 const file=e.target.files?.[0];e.target.value="";
                 if(file)void runAction(async()=>{const problem=await restoreLibrary(file);if(problem)setWarning(problem);});
               }}/>
-              <div className="storage-line"><i/>On this device <a href="/" onClick={e=>{if(busy||blocked)e.preventDefault();}}>Classic view</a></div>
+              <div className="storage-line"><i/>On this device <a href="/classic" onClick={e=>{if(busy||blocked)e.preventDefault();}}>Classic view</a></div>
             </footer>
           </aside>
         </>}

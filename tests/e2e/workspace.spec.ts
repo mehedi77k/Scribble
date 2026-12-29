@@ -62,7 +62,7 @@ test("shows the notebook library and preserves access to the legacy editor", asy
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Classic view" }),
-  ).toHaveAttribute("href", "/");
+  ).toHaveAttribute("href", "/classic");
   await expect(page.getByRole("complementary", { name: "Notebook library" })).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Note inspector" })).toBeVisible();
 });
