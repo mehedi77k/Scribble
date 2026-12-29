@@ -81,10 +81,21 @@ export default defineConfig({
     include: ["src/**/*.test.{ts,tsx}"],
   },
   build: {
+    // mathjs is a deliberately shared scientific-calculation chunk.
+    chunkSizeWarningLimit: 700,
     rollupOptions: {
       input: {
         legacy: "index.html",
         workspace: "workspace.html",
+      },
+      output: {
+        manualChunks: {
+          react: ["react", "react-dom"],
+          math: ["mathjs"],
+          pdf: ["pdfjs-dist"],
+          storage: ["dexie"],
+          validation: ["zod"],
+        },
       },
     },
   },

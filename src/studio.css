@@ -18,7 +18,7 @@
 .studio :is(button,summary,input,select,a):focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 .studio button:disabled{opacity:.38;cursor:default}
 .studio svg {flex-shrink:0;vertical-align:middle}
-.studio .library-header{position:fixed;inset:0 0 auto;z-index:6;height:var(--row);padding:0 15px;gap:12px;border:0;border-bottom:1px solid var(--line);color:var(--fg);background:var(--surface);box-shadow:none}
+.studio .library-header{position:fixed;inset:0 0 auto;z-index:6;height:var(--row);padding:0 130px 0 15px;gap:12px;border:0;border-bottom:1px solid var(--line);color:var(--fg);background:var(--surface);box-shadow:none}
 .studio .workspace-brand{display:flex;align-items:center;gap:9px;font-size:20px;letter-spacing:-.65px;font-weight:720;color:var(--fg);flex:none;max-width:none;min-width:0}
 .studio .save-indicator{margin:0 0 0 auto;padding:0;background:none;color:var(--dim);font-size:11px;border:0;max-width:92px;line-height:1.15}
 .studio .save-indicator,.studio .theme-button{position:relative;z-index:12}
@@ -132,7 +132,7 @@
 .studio .theme-button{margin-right:40px}
 .studio .history-tools{right:87px}
 .studio .workspace-brand{font-size:17px;gap:5px}
-.studio .library-header{gap:5px;padding-left:8px}
+.studio .library-header{gap:5px;padding-left:8px;padding-right:54px}
 .studio .selection-bar{bottom:66px;max-width:95vw}
 .studio .page-menu{bottom:110px}
 .primary-row,.geometry-row{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
