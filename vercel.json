@@ -4,7 +4,6 @@
   "outputDirectory": "dist",
   "cleanUrls": true,
   "rewrites": [
-    { "source": "/", "destination": "/workspace.html" },
-    { "source": "/classic", "destination": "/index.html" }
+    { "source": "/", "destination": "/workspace.html" }
   ]
 }

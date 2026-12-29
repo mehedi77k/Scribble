@@ -54,15 +54,12 @@ async function savedElementCount(page: import("@playwright/test").Page): Promise
   return (await savedElements(page)).length;
 }
 
-test("shows the notebook library and preserves access to the legacy editor", async ({ page }) => {
+test("shows the notebook library", async ({ page }) => {
   await page.goto("/workspace.html?library");
 
   await expect(
     page.getByRole("link", { name: "Scribble home" }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: "Classic view" }),
-  ).toHaveAttribute("href", "/classic");
   await expect(page.getByRole("complementary", { name: "Notebook library" })).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Note inspector" })).toBeVisible();
 });

@@ -126,14 +126,6 @@ select:focus-visible {
   background: var(--danger);
 }
 
-.legacy-editor-link {
-  margin-left: auto;
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 650;
-  text-decoration: none;
-}
-
 .library-layout {
   display: grid;
   min-height: calc(100vh - 62px);
@@ -997,10 +989,6 @@ p {
     font-size: 11px;
   }
 
-  .legacy-editor-link {
-    font-size: 10px;
-  }
-
   .library-layout {
     min-height: calc(100vh - 56px);
     grid-template-columns: 1fr;
@@ -1095,7 +1083,7 @@ p {
 .editor-files button { padding:5px 9px; font-size:11px; }
 .library-app.night { --canvas:#121c27; --border:#374b60; --muted:#aec3d6; background:#121c27; color:#dfebff; }
 .night :is(.library-header,.library-sidebar,.quick-notes,.inspector-panel,.note-card,.canvas-toolbar,.canvas-editor,.library-dialog,.note-library,.canvas-workspace,.secondary-button,.header-library-button,.empty-state,select,input,textarea,.snap-details) {background:#1a2939;color:#e0edfa;border-color:#405268;}
-.night :is(h1,h2,h3,summary,label,.navigation-item,.folder-select,.note-card-main,.workspace-brand,.canvas-toolbar>button,.save-indicator,.legacy-editor-link,.eyebrow,.canvas-setting,.zoom-readout,.pdf-page-readout,.note-card-main strong,.muted,.note-card-main span) {color:#d5e4f3;}
+.night :is(h1,h2,h3,summary,label,.navigation-item,.folder-select,.note-card-main,.workspace-brand,.canvas-toolbar>button,.save-indicator,.eyebrow,.canvas-setting,.zoom-readout,.pdf-page-readout,.note-card-main strong,.muted,.note-card-main span) {color:#d5e4f3;}
 .night :is(.navigation-item.active,.navigation-item:hover,.canvas-toolbar>button.active,.canvas-toolbar>button:hover,.note-card.selected,.folder-row.selected) {background:#294c65;color:white;}
 .night .note-canvas {background:#101a26}
 .night .formula-preview {background:white}

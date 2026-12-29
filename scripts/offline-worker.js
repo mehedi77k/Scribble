@@ -14,8 +14,7 @@ self.addEventListener("activate", event => event.waitUntil((async () => {
 })()));
 self.addEventListener("fetch", event => {
   const url = new URL(event.request.url);
-  const path = url.pathname === "/" ? "/workspace.html"
-    : url.pathname === "/classic" ? "/index.html" : decodeURI(url.pathname);
+  const path = url.pathname === "/" ? "/workspace.html" : decodeURI(url.pathname);
   if (url.origin !== location.origin || event.request.method !== "GET" || !files.includes(path)) return;
   event.respondWith(caches.open(name).then(async cache => (await cache.match(path)) || fetch(event.request)));
 });
