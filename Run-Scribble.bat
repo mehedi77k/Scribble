@@ -10,6 +10,6 @@ if not exist "node_modules\.bin\vite.cmd" (
   )
 )
 echo Starting Scribble...
-echo Browser URL: http://127.0.0.1:5173/workspace.html
+echo Browser URL: http://127.0.0.1:5173/
 call npm run dev -- --host 127.0.0.1 --port 5173
 pause

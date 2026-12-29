@@ -32,7 +32,7 @@ npm run dev
 
 ### Local production and offline use
 
-Run `npm run build` and then `npm run preview`. Open /workspace.html on the printed host and port. Keep using that same address and browser profile. Different ports use separate storage. Let the production service worker finish installing online before disconnecting. The development server does not install it.
+Run `npm run build` and then `npm run preview`. Open the printed host and port. Keep using that same address and browser profile. Different ports use separate storage. Let the production service worker finish installing online before disconnecting. The development server does not install it.
 
 Use **Back up library** to download an unencrypted .anote package including folders, notes, tags, Trash, pages and referenced media. **Restore library** previews the counts and imports independent copies under a new folder. Keep the original backup until the restored data is verified. **JSON & folder backup** reads individual legacy notes, arrays and Scribble v2 files. Export JSON includes active notes and their attachments. Use .anote to preserve Trash and folder structure. Folder access requires a browser with the directory picker on localhost or HTTPS.
 
@@ -48,7 +48,7 @@ Use **Back up library** to download an unencrypted .anote package including fold
 
 A legacy deletion moves an existing mirrored note into workspace Trash on reload. Delete forever clears legacy copies and records a deletion marker to prevent reimport. Reload stale tabs before editing. Back up changes first if a conflict warning appears. For documents over 100 pages, enter a range such as 101-150 and repeat for other ranges.
 
-Vite opens `/workspace.html`. The workspace provides a notebook library (nested folders, title/tag search, sorting, favorites, recent notes, Trash/restore, and note metadata) and an editable canvas. The canvas supports pen/highlighter drawing, erasing, selection and moving, group rotation/flips, pan/zoom, undo/redo, lines, arrows, rectangles, ellipses, compass circles, rulers, triangles, angles, and length/radius dimensions. Use **Insert image**, **Formula**, or **Graph** to add raster images, editable LaTeX, or Cartesian/parametric/polar plots. Image files are limited to 20 MB; SVG is not accepted. Formula input uses the locally hosted MathJax TeX support; graph expressions use a restricted math.js parser rather than JavaScript evaluation. **Export PDF** rasterizes the note or all pages of a PDF-backed note; export is limited to 100 pages. `P`, `H`, `E`, and `V` select Pen, Highlighter, Eraser, and Select; hold `Space` while dragging to pan, and use `Ctrl/Cmd+Z` and `Ctrl/Cmd+Y` for undo and redo. Image clipboard paste works when the canvas is active.
+Vite opens the root URL. The workspace provides a notebook library (nested folders, title/tag search, sorting, favorites, recent notes, Trash/restore, and note metadata) and an editable canvas. The canvas supports pen/highlighter drawing, erasing, selection and moving, group rotation/flips, pan/zoom, undo/redo, lines, arrows, rectangles, ellipses, compass circles, rulers, triangles, angles, and length/radius dimensions. Use **Insert image**, **Formula**, or **Graph** to add raster images, editable LaTeX, or Cartesian/parametric/polar plots. Image files are limited to 20 MB; SVG is not accepted. Formula input uses the locally hosted MathJax TeX support; graph expressions use a restricted math.js parser rather than JavaScript evaluation. **Export PDF** rasterizes the note or all pages of a PDF-backed note; export is limited to 100 pages. `P`, `H`, `E`, and `V` select Pen, Highlighter, Eraser, and Select; hold `Space` while dragging to pan, and use `Ctrl/Cmd+Z` and `Ctrl/Cmd+Y` for undo and redo. Image clipboard paste works when the canvas is active.
 
 Existing Scribble notes and referenced PDF/image attachments are copied into the workspace database on first open; the original browser data is retained. Migrated images, formulas, graphs, geometry objects, and PDF pages are rendered in the workspace. PDF page annotations are saved separately. The workspace also mirrors title, tags, favorite state and folder references. Folder organization is managed in the workspace.
 
@@ -62,7 +62,7 @@ From the project directory, run:
 python -m http.server 4173
 ```
 
-To run only the existing editor, open <http://localhost:4173> after starting the server. Use a local web server rather than opening `index.html` directly: PDF.js workers, browser modules, and IndexedDB require an HTTP origin. Stop the server with `Ctrl+C`.
+Use a local web server rather than opening `index.html` directly: PDF.js workers, browser modules, and IndexedDB require an HTTP origin. Stop the server with `Ctrl+C`.
 
 ### Canvas and drawing
 
@@ -139,11 +139,10 @@ The legacy editor stores note metadata and annotation objects in browser `localS
 
 | Path | Purpose |
 | --- | --- |
-| `index.html` | Application structure, dialogs, controls, and local library scripts. |
-| `legacy/` | Classic editor shell, responsive styles, media storage, and MathJax configuration. |
-| `workspace.html` | Vite entry point for the React notebook workspace. |
+| `index.html` | Vite entry point for the React notebook workspace. |
+| `legacy/` | Internal migration assets for existing browser data. |
 | `src/` | React app, typed domain/storage, workspace canvas editor, and coordinate utilities. |
-| `tests/` | Unit tests and Playwright browser coverage for both app routes. |
+| `tests/` | Unit tests and Playwright browser coverage for the app. |
 | `scripts/browser-engines.js` | Browser bundle entry for PDF.js and math.js. |
 | `scripts/build-vendor.js` | Copies/builds self-hosted libraries, workers, fonts, maps, and licenses into `vendor/`. |
 | `vendor/` | Generated browser libraries and their license files; include it when publishing. |

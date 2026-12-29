@@ -4,7 +4,7 @@
   "private": true,
   "description": "An offline-first engineering and academic notebook.",
   "scripts": {
-    "dev": "vite --open /workspace.html",
+    "dev": "vite --open /",
     "lint": "eslint src tests *.config.{js,ts} eslint.config.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

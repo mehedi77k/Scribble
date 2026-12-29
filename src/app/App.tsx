@@ -124,7 +124,7 @@ export function App() {
     const initialize = async () => {
       try {
         await libraryDb.open();
-        const direct = ((import.meta.env.PROD && location.pathname === "/") || location.pathname.endsWith("/workspace.html")) &&
+        const direct = import.meta.env.MODE !== "test" && location.pathname === "/" &&
           !new URLSearchParams(location.search).has("library");
         const prepare = async () => {
           if(cancelled)return;
@@ -421,7 +421,7 @@ export function App() {
   const studio=view==="editor" && !!activeNote;
   const busy=saveState==="saving";
   const [blocked,setBlocked]=useState(false);
-  const goLibrary=()=>{if(!busy && !blocked)window.location.assign("/workspace.html?library")};
+  const goLibrary=()=>{if(!busy && !blocked)window.location.assign("/?library")};
   const toggleExplorer=()=>{
     if(window.innerWidth>=960)try{localStorage.setItem("scribble-sidebar",sidebar?"closed":"open");}catch{/* optional */}
     setSidebar(!sidebar);
@@ -444,7 +444,7 @@ export function App() {
         onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file) void runAction(()=>importPdf(file));}}/>
       <header className="library-header">
         {studio && <button className="square menu-key" title="Toggle Explorer (B)" aria-label="Toggle Explorer" aria-expanded={sidebar} onClick={toggleExplorer}><Icon name="sidebar"/></button>}
-        <a className="workspace-brand" href="/workspace.html" aria-label="Scribble home" onClick={e=>{if(studio)e.preventDefault();}}>
+        <a className="workspace-brand" href="/" aria-label="Scribble home" onClick={e=>{if(studio)e.preventDefault();}}>
           <span className="ink-logo"><Icon name="brand"/></span><span>Scribble</span>
         </a>
         <div className={`save-indicator ${saveState}`} role="status" aria-live="polite">

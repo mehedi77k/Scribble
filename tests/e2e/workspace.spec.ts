@@ -55,7 +55,7 @@ async function savedElementCount(page: import("@playwright/test").Page): Promise
 }
 
 test("shows the notebook library", async ({ page }) => {
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
 
   await expect(
     page.getByRole("link", { name: "Scribble home" }),
@@ -65,7 +65,7 @@ test("shows the notebook library", async ({ page }) => {
 });
 
 test("opens the canvas and persists drawing, undo, redo, zoom, and reload", async ({ page }) => {
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
   await page.getByRole("button", { name: "Create your first note" }).click();
   await page.getByRole("button", { name: "Open canvas: Note 1" }).click();
 
@@ -97,7 +97,7 @@ test("opens the canvas and persists drawing, undo, redo, zoom, and reload", asyn
 });
 
 test("moves a selected stroke, erases only the hit stroke, pans, and cancels a draft", async ({ page }) => {
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
   await page.getByRole("button", { name: "Create your first note" }).click();
   await page.getByRole("button", { name: "Open canvas: Note 1" }).click();
   const canvas = page.locator("canvas[aria-label='Editable note canvas']");
@@ -149,7 +149,7 @@ test("moves a selected stroke, erases only the hit stroke, pans, and cancels a d
 });
 
 test("creates editable shapes, images, formulas, and restricted graphs", async ({ page }) => {
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
   await page.getByRole("button", { name: "Create your first note" }).click();
   await page.getByRole("button", { name: "Open canvas: Note 1" }).click();
   const canvas = page.locator("canvas[aria-label='Editable note canvas']");
@@ -231,7 +231,7 @@ test("creates editable shapes, images, formulas, and restricted graphs", async (
 });
 
 test("renders PDF backgrounds and saves annotations independently per page", async ({ page }) => {
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
   await page.getByRole("button", { name: "Create your first note" }).click();
   await page.evaluate(async pdfBytes => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -341,7 +341,7 @@ test("renders PDF backgrounds and saves annotations independently per page", asy
 });
 
 test("creates a nested folder and a searchable note that survives reload", async ({ page }) => {
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
   await page.getByRole("button", { name: "Create folder" }).click();
   await page.getByLabel("Folder name").fill("Engineering");
   await page.getByRole("button", { name: "Save" }).click();
@@ -363,7 +363,7 @@ test("creates a nested folder and a searchable note that survives reload", async
 });
 
 test("migrates legacy note metadata and a referenced image without removing the original", async ({ page }) => {
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
   const sourceNote = {
     id: "legacy-e2e-note",
     title: "Legacy drawing",
@@ -489,17 +489,8 @@ test("migrates legacy note metadata and a referenced image without removing the 
   expect(synchronizedNote.elements).toHaveLength(5);
 });
 
-test("keeps the existing editor available at the root entry point", async ({ page }) => {
-  await page.goto("/");
-
-  await expect(page).toHaveTitle(/Scribble/);
-  await expect(page.locator("#noteCanvas")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Pen" })).toBeVisible();
-});
-
-
 test("renames, restores and permanently removes mirrored notes", async ({ page }) => {
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
   await page.getByText("Create your first note").click();
   await page.locator('input[maxlength="60"]').fill("Renamed QA");
   await page.getByText("Save details").click();
@@ -519,7 +510,7 @@ test("renames, restores and permanently removes mirrored notes", async ({ page }
 });
 
 test("edits a graph in place and reorders independent pages", async ({ page }) => {
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
   const click = (name: string) => page.getByRole("button", {name, exact: true}).click();
   await click("Create your first note");
   await click("Open canvas: Note 1");
@@ -547,17 +538,8 @@ test("edits a graph in place and reorders independent pages", async ({ page }) =
   await expect(page.getByLabel("Page template")).toHaveValue("grid");
 });
 
-test("opens mobile legacy tools within the screen", async ({page}) => {
-  await page.setViewportSize({width:375,height:740});
-  await page.goto("/");
-  await page.getByText("All tools").click();
-  for (const id of ["btnOpenPdf","btnInsertImage","btnAddGraph","btnSnapping","colorInput"]) {
-    await expect(page.locator("#" + id)).toBeInViewport({ratio:0.95});
-  }
-});
-
 test("restores a library with folders, multiple pages and an image in a clean profile", async ({page,browser}) => {
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
   const click = (name: string) => page.getByRole("button", {name, exact:true}).click();
   await click("Create folder");
   await page.getByLabel("Folder name").fill("Mechanics");
@@ -600,7 +582,7 @@ test("restores a library with folders, multiple pages and an image in a clean pr
 });
 
 test("calibrates a ruler and edits endpoints", async ({page}) => {
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
   const click = (name: string) => page.getByRole("button",{name,exact:true}).click();
   await click("Create your first note");
   await click("Open canvas: Note 1");
@@ -619,36 +601,8 @@ test("calibrates a ruler and edits endpoints", async ({page}) => {
   await expect.poll(() => savedElements(page)).toMatchObject([{type:"ruler",mmScale:0.5,x2:300}]);
 });
 
-test("stale legacy tabs cannot resurrect a deleted note", async ({page,context}) => {
-  await page.goto("/workspace.html?library");
-  await page.getByText("Create your first note").click();
-  await expect(page.locator(".note-card")).toHaveCount(1);
-  const stale = await context.newPage();
-  await stale.goto("/");
-  page.on("dialog", dialog => dialog.accept());
-  await page.locator('[aria-label$="to Trash"]').click();
-  await page.getByRole("button", {name:/^Trash/}).click();
-  await page.getByText("Delete forever").click();
-  await expect(page.locator(".note-card")).toHaveCount(0);
-  await stale.locator("#btnNewNote").click();
-  await expect(stale.getByText("Reload required")).toBeVisible();
-  await page.reload();
-  await expect(page.getByText("Create your first note")).toBeVisible();
-});
-
-test("legacy removal moves a mirrored note to workspace trash", async ({page}) => {
-  await page.goto("/workspace.html?library");
-  await page.getByText("Create your first note").click();
-  await expect(page.locator(".note-card")).toHaveCount(1);
-  await page.goto("/");
-  await page.locator(".note-delete").first().click();
-  await page.goto("/workspace.html?library");
-  await page.getByRole("button", { name: /^Trash/ }).click();
-  await expect(page.getByText("Restore", {exact:true})).toBeVisible();
-});
-
 async function drawingBoard(page: import("@playwright/test").Page) {
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
   const click=(name:string)=>page.getByRole("button",{name,exact:true}).click();
   await click("Create your first note");
   await click("Open canvas: Note 1");
@@ -709,7 +663,7 @@ test("trims intersecting lines, snaps and cuts a stroke",async({page})=>{
 });
 
 test("opens a PDF directly in workspace and exports an annotated page",async({page})=>{
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
   await page.locator("#workspace-pdf").setInputFiles({name:"modern.pdf",mimeType:"application/pdf",buffer:Buffer.from(createTwoPagePdf())});
   await expect(page.getByText("Page 1 / 2")).toBeVisible();
   await page.getByLabel("Next PDF page").click();
@@ -776,7 +730,7 @@ test("writes and reopens JSON through a sandbox directory handle",async({page})=
   await page.addInitScript(()=>{
     Object.defineProperty(window,"showDirectoryPicker",{value:()=>navigator.storage.getDirectory()});
   });
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
   await page.getByText("Create your first note").click();
   await expect(page.locator(".note-card")).toHaveCount(1);
   await page.locator(".file-actions summary").click();
@@ -810,7 +764,7 @@ test("mobile tools, shortcuts and note switcher",async({page})=>{
 });
 
 test("Scribble opens one quick note, restores page and view, and keeps toolbars stable",async({page})=>{
-  await page.goto("/workspace.html");
+  await page.goto("/");
   await expect(page).toHaveTitle("Scribble");
   const button=(name:string)=>page.getByRole("button",{name,exact:true});
   const board=page.getByLabel("Editable note canvas");
@@ -848,7 +802,7 @@ test("Scribble opens one quick note, restores page and view, and keeps toolbars 
 });
 
 test("a stale workspace cannot overwrite a second tab and retry keeps local ink",async({page,context})=>{
-  await page.goto("/workspace.html");
+  await page.goto("/");
   const board=page.getByLabel("Editable note canvas");
   await expect(board).toBeVisible();
   const other=await context.newPage();
@@ -874,7 +828,7 @@ test("localStorage quota leaves IndexedDB usable and warns about the classic cop
       return original.call(this,key,value);
     };
   });
-  await page.goto("/workspace.html");
+  await page.goto("/");
   await expect(page.locator(".mirror-alert")).toContainText(/quota/i);
   await page.getByText("Dismiss").click();
   await page.getByLabel("Editable note canvas").click({position:{x:80,y:80}});
@@ -887,10 +841,10 @@ test("localStorage quota leaves IndexedDB usable and warns about the classic cop
 });
 
 test("corrupt restore cannot alter existing notes and trash survives an archive",async({page,browser})=>{
-  await page.goto("/workspace.html");
+  await page.goto("/");
   await page.getByLabel("Editable note canvas").click({position:{x:85,y:85}});
   await expect.poll(()=>savedElementCount(page)).toBe(1);
-  await page.goto("/workspace.html?library");
+  await page.goto("/?library");
   await expect(page.locator(".note-card")).toHaveCount(1);
   const original=await savedElements(page);
   await page.locator("#library-file").setInputFiles({name:"broken.anote",mimeType:"application/json",buffer:Buffer.from("{broken")});
@@ -915,7 +869,7 @@ test("corrupt restore cannot alter existing notes and trash survives an archive"
 });
 
 test("IndexedDB quota offers retry without losing the draft",async({page})=>{
-  await page.goto("/workspace.html");
+  await page.goto("/");
   const board=page.getByLabel("Editable note canvas");
   await expect(board).toBeVisible();
   await page.evaluate(()=>{
@@ -941,7 +895,7 @@ test("IndexedDB quota offers retry without losing the draft",async({page})=>{
 });
 
 test("four pen slots remember style, eraser and width shortcuts",async({page})=>{
-  await page.goto("/workspace.html");
+  await page.goto("/");
   const btn=(name:string)=>page.getByRole("button",{name,exact:true});
   await btn("Pen color 3").click();
   await btn("Ink settings").click();
@@ -971,7 +925,7 @@ test("four pen slots remember style, eraser and width shortcuts",async({page})=>
 });
 
 test("stylus pressure survives reload and can be disabled",async({page,context})=>{
-  await page.goto("/workspace.html");
+  await page.goto("/");
   await expect(page.getByLabel("Editable note canvas")).toBeVisible();
   const cdp=await context.newCDPSession(page);
   async function line(y:number){
@@ -1008,7 +962,7 @@ test("stylus pressure survives reload and can be disabled",async({page,context})
 
 test("touch cancel, pinch, pen only and mouse fallback on phone",async({browser})=>{
   const page=await browser.newPage({hasTouch:true,viewport:{width:375,height:700}});
-  await page.goto("/workspace.html");
+  await page.goto("/");
   const board=page.getByLabel("Editable note canvas");
   await expect(board).toBeVisible();
   const cdp=await page.context().newCDPSession(page);
@@ -1030,7 +984,7 @@ test("touch cancel, pinch, pen only and mouse fallback on phone",async({browser}
 });
 
 test("eraser radius changes the hit distance without touching pen width",async({page})=>{
-  await page.goto("/workspace.html");
+  await page.goto("/");
   const canvas=page.getByLabel("Editable note canvas");
   await canvas.click({position:{x:160,y:320}});
   await expect.poll(()=>savedElementCount(page)).toBe(1);
@@ -1091,7 +1045,7 @@ test("P2 graph card with parabola, implicit circle and two points",async({page})
 });
 
 test("P2 copy, lock, dash, resize, rotation undo and page reload",async({page})=>{
-  await page.goto("/workspace.html");
+  await page.goto("/");
   const click=(name:string)=>page.getByRole("button",{name,exact:true}).click();
   const canvas=page.getByLabel("Editable note canvas");
   await click("Rectangle");
@@ -1120,7 +1074,7 @@ test("P2 instruments commit one arc and one full circle",async({page})=>{
 });
 
 test("P2 GOAT preview, cancellation, repeated imports and isolated single export",async({page})=>{
-  await page.goto("/workspace.html");await expect(page.locator(".file-row")).toHaveCount(1);
+  await page.goto("/");await expect(page.locator(".file-row")).toHaveCount(1);
   const file={name:"study.goatnote",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({
     format:"goat-note-backup",version:1,notes:[{title:"Study",pages:[{layers:[
       {strokes:[{points:[{x:10,y:20},{x:40,y:30}],width:4,z:2}],texts:[{text:"বাংলা",x:30,y:40,z:1}],extras:[{type:"other"}]},
@@ -1144,7 +1098,7 @@ test("P2 GOAT preview, cancellation, repeated imports and isolated single export
 
 test("P2 folder sync pauses on external edits without losing local ink",async({page})=>{
   await page.addInitScript(()=>Object.defineProperty(window,"showDirectoryPicker",{value:()=>navigator.storage.getDirectory()}));
-  await page.goto("/workspace.html");
+  await page.goto("/");
   await page.getByText("Sync library to folder").click();
   await expect(page.locator(".sync-control small")).toContainText("Saved");
   const name=(await page.locator(".sync-control small").innerText()).split(" · ")[1];
@@ -1185,7 +1139,7 @@ test("P2 permission denial keeps workspace writable",async({page})=>{
   await page.addInitScript(()=>Object.defineProperty(window,"showDirectoryPicker",{value:async()=>{
     throw new DOMException("Not allowed","NotAllowedError");
   }}));
-  await page.goto("/workspace.html");await page.getByText("Sync library to folder").click();
+  await page.goto("/");await page.getByText("Sync library to folder").click();
   await expect(page.getByText(/Folder unavailable/)).toBeVisible();
   await page.getByLabel("Editable note canvas").click();
   await expect.poll(()=>savedElementCount(page)).toBe(1);
@@ -1222,7 +1176,7 @@ test("Release page layouts, template validation, deletion, undo and navigation",
 });
 
 test("Release 101 page range, invalid jump, single and split export",async({page})=>{
- await page.goto("/workspace.html");await expect(page.locator(".file-row")).toHaveCount(1);
+ await page.goto("/");await expect(page.locator(".file-row")).toHaveCount(1);
  const doc={id:"long",title:"Long",updatedAt:1,sheets:Array.from({length:101},(_,i)=>({paper:"blank",elements:[{type:"text",x:30,y:30,text:String(i+1)}]})),elements:[{type:"text",x:30,y:30,text:"1"}]};
  page.once("dialog",d=>d.accept());
  await page.locator("#restore-file").setInputFiles({name:"long.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(doc))});
@@ -1244,7 +1198,7 @@ test("Release 101 page range, invalid jump, single and split export",async({page
 
 test("Release online install, offline reload, PDF search, annotation and download",async({page,context,browserName})=>{
  test.skip(browserName!=="chromium","Offline interception checked in Chromium");
- await page.goto("/workspace.html");
+ await page.goto("/");
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
  await context.setOffline(true);await page.reload();
  await page.locator("#workspace-pdf").setInputFiles({name:"offline.pdf",mimeType:"application/pdf",buffer:Buffer.from(createTwoPagePdf())});
@@ -1259,7 +1213,7 @@ test("Release online install, offline reload, PDF search, annotation and downloa
 });
 
 test("Release keyboard dialogs, offline help, accent and panel access",async({page})=>{
- await page.goto("/workspace.html");
+ await page.goto("/");
  const board=page.getByLabel("Editable note canvas");
  await board.focus();await page.keyboard.press("?");
  const help=page.getByRole("dialog",{name:"Scribble · Offline help"});
@@ -1332,7 +1286,7 @@ test("Release interrupted backup keeps the original file",async({page})=>{
    })};
    Object.defineProperty(window,"showDirectoryPicker",{value:async()=>({getFileHandle:async()=>file})});
  });
- await page.goto("/workspace.html?library");
+ await page.goto("/?library");
  await page.getByText("Create your first note").click();
  await page.locator(".file-actions summary").click();page.once("dialog",d=>d.accept());
  await page.getByText("Save to folder").click();
@@ -1341,7 +1295,7 @@ test("Release interrupted backup keeps the original file",async({page})=>{
 });
 
 test("Release invalid PDF and cancelled import keep the current note",async({page})=>{
- await page.goto("/workspace.html");
+ await page.goto("/");
  await expect(page.locator(".file-row")).toHaveCount(1);
  const input=page.locator("#workspace-pdf");
  await input.setInputFiles({name:"bad.pdf",mimeType:"application/pdf",buffer:Buffer.from("Invalid PDF")});
@@ -1361,7 +1315,7 @@ test("Release invalid PDF and cancelled import keep the current note",async({pag
 });
 
 test("Release live stroke is visible before commit and removed by Escape",async({page})=>{
- await page.goto("/workspace.html");
+ await page.goto("/");
  const board=page.locator(".note-canvas"),overlay=page.locator(".live-ink");
  await expect(board).toBeVisible();const b=(await board.boundingBox())!;
  await page.mouse.move(b.x+40,b.y+100);await page.mouse.down();

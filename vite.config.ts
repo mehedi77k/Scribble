@@ -85,8 +85,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 700,
     rollupOptions: {
       input: {
-        legacy: "index.html",
-        workspace: "workspace.html",
+        main: "index.html",
       },
       output: {
         manualChunks: {
