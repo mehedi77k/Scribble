@@ -1,3 +1,6 @@
+import {preservePdfSource} from "./pdf-export";
+import {OcrPanel} from "./OcrPanel";
+import { textLayout, type TextStyle } from "./text-layout";
 import {LayoutForm,PageBrowser,dimensions,bitmap} from "./Pages";
 import {splitArchive} from "./split-archive";
 import {libraryBlob} from "../../storage/backup";
@@ -6,8 +9,7 @@ import { inkKey, loadInk, paintInk, palette, type Pen, type Sample } from "./ink
 import { Icon } from "../../Icon";
 import * as geometry from "./geometry.js";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import * as pdfjsLib from "pdfjs-dist";
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { openPdf, formulaSvg, formulaBlob } from "../../boot";
 import { createGraphElement, type GraphType } from "./graph";
 import {
   distanceToSegment,
@@ -26,6 +28,8 @@ type CanvasTool = "pen" | "highlighter" | "eraser" | "select" | "pan" | "text" |
 type SaveStatus = "saving" | "saved" | "failed";
 
 interface CanvasEditorProps {
+  focus?:{x:number;y:number;nonce:number};
+  linkNotes:import("../../domain/models").NoteRecord[];
   dark:boolean;
   hasDeleted:boolean;
   mmScale?:number;
@@ -44,6 +48,7 @@ interface CanvasEditorProps {
 
 interface RenderedImage {
   image: HTMLImageElement;
+  lightInk?: HTMLCanvasElement;
   url: string;
 }
 
@@ -396,13 +401,12 @@ function getElementBounds(element: CanvasElement): { x: number; y: number; right
   if (element.type === "text") {
     const x = numberValue(element, "x")!;
     const y = numberValue(element, "y")!;
-    const text = typeof element.text === "string" ? element.text : "";
-    const lines = text.split("\n");
+    const layout = textLayout(element);
     return {
       x,
       y,
-      right: x + (Number(element.textWidth)||Math.max(...lines.map(line => line.length * Number(element.fontSize||18)*.65))),
-      bottom: y + lines.length * Number(element.fontSize||18)*1.4,
+      right: x + layout.width,
+      bottom: y + layout.height,
     };
   }
   if (element.type === "stroke") {
@@ -597,10 +601,30 @@ function elementIntersectsPath(element: CanvasElement, path: Point[], radius: nu
   return false;
 }
 
+function inkForPaper(color: string, night: boolean) {
+  return night && /^#[01234][0-9a-f][012345][0-9a-f][0-7][0-9a-f]$/i.test(color) ? "#e3ecf6" : color;
+}
+
+// Canvas filters are unavailable on some browsers. Tint only the formula, preserving transparency.
+function formulaOnDark(media: RenderedImage) {
+  if (media.lightInk) return media.lightInk;
+  const layer = document.createElement("canvas");
+  layer.width = media.image.naturalWidth;
+  layer.height = media.image.naturalHeight;
+  const ctx = layer.getContext("2d")!;
+  ctx.drawImage(media.image, 0, 0);
+  ctx.globalCompositeOperation = "source-in";
+  ctx.fillStyle = "#e3ecf6";
+  ctx.fillRect(0, 0, layer.width, layer.height);
+  media.lightInk = layer;
+  return layer;
+}
+
 function drawElement(
   context: CanvasRenderingContext2D,
   element: CanvasElement,
   media: ReadonlyMap<string, RenderedImage>,
+  night = false,
 ): void {
   context.save();
   if (element.transform) {
@@ -611,7 +635,7 @@ function drawElement(
       context.translate(-center.x, -center.y);
     }
   }
-  const color = typeof element.color === "string" ? element.color : "#243747";
+  const color = inkForPaper(typeof element.color === "string" ? element.color : "#243747", night);
   if(element.hidden){context.restore();return;}
   if(element.dash)context.setLineDash([Number(element.dashLength)||10,Number(element.dashGap)||6]);
   context.strokeStyle = color;
@@ -760,20 +784,21 @@ function drawElement(
   } else if (element.type === "image" || element.type === "formula") {
     const image = media.get(element.type === "image" ? element.mediaId : formulaMediaKey(element));
     if (image) {
-      context.drawImage(image.image, numberValue(element, "x")!, numberValue(element, "y")!,
+      context.drawImage(night && element.type === "formula" ? formulaOnDark(image) : image.image, numberValue(element, "x")!, numberValue(element, "y")!,
         numberValue(element, "width")!, numberValue(element, "height")!);
     }
   } else if (element.type === "graph") {
     context.save();context.translate(element.x,element.y);context.scale(element.height/360,element.height/360);
     drawGraph(context,{...element,x:0,y:0,height:360,width:element.width*360/element.height});context.restore();
   } else if (element.type === "text") {
-    const fontSize=numberValue(element,"fontSize")||18;
-    context.font=fontSize+"px "+String(element.fontFace??"system-ui")+", Nirmala UI, sans-serif";
+    const layout=textLayout(element);
+    const fontSize=layout.size;
+    context.font=layout.font;
     if(element.url)context.fillStyle="#1599ed";
     context.textBaseline = "top";
-    const lines = typeof element.text === "string" ? element.text.split("\n") : [];
+    const lines = layout.lines;
     lines.forEach((line, index) =>
-      context.fillText(line, numberValue(element, "x")!, numberValue(element, "y")! + index * fontSize*1.4,numberValue(element,"textWidth")||undefined),
+      context.fillText(line, numberValue(element, "x")!, numberValue(element, "y")! + index * fontSize*1.4),
     );
   }
   context.restore();
@@ -788,6 +813,7 @@ const histories=new Map<string,{snapshot:string;stack:UndoStack}>();
 export function CanvasEditor({
   dark,hasDeleted,
   mmScale,
+  focus,linkNotes,
   noteId,
   pageNumber,
   initialElements,
@@ -806,6 +832,7 @@ export function CanvasEditor({
   const paper = sheets?.[pageNumber - 1]?.paper ?? "dots";
   const sheetCount = sheets?.length ?? 1;
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [ocrOpen,setOcrOpen]=useState(false);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const savedPage = useRef(initialElements);
   const elementsRef = useRef(cloneElements(initialElements));
@@ -901,12 +928,17 @@ export function CanvasEditor({
       const ratio=Math.max(1,window.devicePixelRatio||1);
       ctx.setTransform(ratio*viewport.zoom,0,0,ratio*viewport.zoom,ratio*viewport.panX,ratio*viewport.panY);
       const night=!pdf&&(paperTone==="dark"||(!paperTone||paperTone==="auto")&&dark&&!fixed);
-      ctx.fillStyle=ctx.strokeStyle=night&&/^#[01234][0-9a-f][012345][0-9a-f][0-7][0-9a-f]$/i.test(stroke.color)?"#e3ecf6":stroke.color;
+      ctx.fillStyle=ctx.strokeStyle=inkForPaper(stroke.color, night);
       ctx.lineWidth=stroke.width;ctx.lineCap="round";ctx.lineJoin="round";ctx.globalAlpha=stroke.alpha;
       paintInk(ctx,stroke.points);
     });
   },[viewport,dark,fixed,pdf,paperTone]);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  useEffect(()=>{
+    if(!focus)return;
+    const frame=requestAnimationFrame(()=>setViewport({zoom:1,panX:40-focus.x,panY:80-focus.y}));
+    return ()=>cancelAnimationFrame(frame);
+  },[focus]);
   const [ink,showInk]=useState(loadInk);
   const currentInk=useRef(ink);
   const [inkWarning,setInkWarning]=useState(false);
@@ -959,6 +991,7 @@ export function CanvasEditor({
   const [graphYMax, setGraphYMax] = useState("10");
   const [graphError, setGraphError] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [mediaAttempt, retryMedia] = useState(0);
   const [mediaRevision, setMediaRevision] = useState(0);
   const [pdfRenderState, setPdfRenderState] = useState<PdfRenderState | null>(null);
   const pdfMediaId = pdf?.mediaId;
@@ -1002,13 +1035,7 @@ export function CanvasEditor({
           if (!asset) throw new Error(`Image attachment ${element.mediaId} is missing from this workspace.`);
           blob = asset;
         } else if (element.type === "formula") {
-          const mathJax = window.MathJax;
-          if (!mathJax) throw new Error("The local MathJax renderer did not load.");
-          await mathJax.startup.promise;
-          const rendered = await mathJax.tex2svgPromise(element.latex, { display: true });
-          const svg = rendered.querySelector("svg");
-          if (!svg) throw new Error("MathJax did not produce an SVG formula.");
-          blob = new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" });
+          blob = await formulaBlob(element.latex);
         } else {
           throw new Error("Unsupported media object.");
         }
@@ -1041,7 +1068,7 @@ export function CanvasEditor({
         setRenderError(loadError instanceof Error ? loadError.message : "Could not load this canvas object.");
       });
     });
-  }, [elements]);
+  }, [elements, mediaAttempt]);
 
   useEffect(() => {
     if (!pdfMediaId) return;
@@ -1051,8 +1078,7 @@ export function CanvasEditor({
     const renderPdfPage = async () => {
       const blob = await getAssetBlob(pdfMediaId);
       if (!blob) throw new Error("The PDF file is missing from this workspace.");
-      pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-      const loadingTask = pdfjsLib.getDocument({ data: await blob.arrayBuffer() });
+      const loadingTask = openPdf(await blob.arrayBuffer());
       destroyDocument = () => { void loadingTask.destroy(); };
       const documentProxy = await loadingTask.promise;
       const page = await documentProxy.getPage(pageNumber);
@@ -1221,12 +1247,13 @@ export function CanvasEditor({
           throw new Error("Choose a valid range of up to 100 pages.");
         pageCount = last - firstPage + 1;
       }
-      let pdfDocument: Awaited<ReturnType<typeof pdfjsLib.getDocument>["promise"]> | null = null;
+      let originalPdf:Uint8Array|undefined;
+      let pdfDocument: Awaited<ReturnType<typeof openPdf>["promise"]> | null = null;
       if (pdf) {
         const blob = await getAssetBlob(pdf.mediaId);
         if (!blob) throw new Error("The PDF file is missing from this workspace.");
-        pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-        const loadingTask = pdfjsLib.getDocument({ data: await blob.arrayBuffer() });
+        originalPdf=new Uint8Array(await blob.arrayBuffer());
+        const loadingTask = openPdf(originalPdf.slice().buffer);
         pdfDocument = await loadingTask.promise;
         destroyPdf = () => loadingTask.destroy();
       }
@@ -1252,13 +1279,7 @@ export function CanvasEditor({
           if (!imageBlob) throw new Error(`Image attachment ${element.mediaId} is missing from this workspace.`);
           blob = imageBlob;
         } else {
-          const mathJax = window.MathJax;
-          if (!mathJax) throw new Error("The local MathJax renderer did not load.");
-          await mathJax.startup.promise;
-          const rendered = await mathJax.tex2svgPromise(element.latex, { display: true });
-          const svg = rendered.querySelector("svg");
-          if (!svg) throw new Error("MathJax did not produce an SVG formula.");
-          blob = new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" });
+          blob = await formulaBlob(element.latex);
         }
         const url = URL.createObjectURL(blob);
         temporaryUrls.push(url);
@@ -1337,7 +1358,7 @@ export function CanvasEditor({
           }
         }
         if(sheet?.template)context.drawImage(await bitmap(sheet.template),0,0,width,height);
-        elementsOnPage.forEach(el=>drawElement(context,night&&el.color==="#243747"?{...el,color:"#e3ecf6"}:el,media));
+        elementsOnPage.forEach(el=>drawElement(context,el,media,night));
         await checkpoint();
         if(png){
           const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error("Cannot encode PNG.")),"image/png"));
@@ -1353,14 +1374,34 @@ export function CanvasEditor({
           const b=visualBounds(el)!;
           return [{url:el.url,rect:[b.x*matrix.a+matrix.e,height-b.bottom*matrix.d-matrix.f,b.right*matrix.a+matrix.e,height-b.y*matrix.d-matrix.f]}];
         });
-        rasterPages.push({links,
+        const text=elementsOnPage.flatMap(el=>{
+          if(el.type!=="text"||el.hidden)return [];
+          const layout=textLayout(el);
+          const transform=DOMMatrix.fromMatrix(matrix);
+          const center=elementTransformCenter(el);
+          if(el.transform&&center){
+            transform.translateSelf(center.x,center.y);
+            transform.multiplySelf(new DOMMatrix([...el.transform,0,0]));
+            transform.translateSelf(-center.x,-center.y);
+          }
+          return layout.lines.map((value,i)=>{
+            const baseline=new DOMPoint(el.x,el.y+i*layout.size*1.4+layout.size).matrixTransform(transform);
+            return {value,x:baseline.x,y:baseline.y,size:layout.size,
+              matrix:[transform.a,-transform.b,-transform.c,transform.d,baseline.x,height-baseline.y]};
+          });
+        });
+        rasterPages.push({links,text,
           width,
           height,
           jpeg: new Uint8Array(await jpeg.arrayBuffer()),
         });
       }
       setProgress("Packaging…");await checkpoint();
-      const blob=kind==="split"?await splitArchive(rasterPages.map((p,i)=>({name:"page-"+(firstPage+i)+".pdf",blob:createPdfBlob([p])}))):createPdfBlob(rasterPages);
+      const packagePdf=async(pages:typeof rasterPages,start:number)=>{
+        const blob=createPdfBlob(pages);
+        return originalPdf?preservePdfSource(blob,originalPdf,pages.map((_,i)=>start+i),pages):blob;
+      };
+      const blob=kind==="split"?await splitArchive(await Promise.all(rasterPages.map(async(p,i)=>({name:"page-"+(firstPage+i)+".pdf",blob:await packagePdf([p],firstPage+i)})))):await packagePdf(rasterPages,firstPage);
       await checkpoint();
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -1407,7 +1448,22 @@ export function CanvasEditor({
       const width = dimensions.width * scale;
       const height = dimensions.height * scale;
       const center = screenToWorld({ x: size.width / 2, y: size.height / 2 }, viewport);
-      const mediaId = await saveAssetBlob(file);
+      let attachment: Blob = file;
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) {
+        // Normalize browser-specific formats for portable backups.
+        if (dimensions.width * dimensions.height > 32_000_000) throw Error("Choose a smaller image.");
+        const surface = document.createElement("canvas");
+        surface.width = dimensions.width;
+        surface.height = dimensions.height;
+        const source = new Image();
+        source.src = url;
+        await source.decode();
+        surface.getContext("2d")!.drawImage(source, 0, 0);
+        attachment = await new Promise<Blob>((resolve, reject) => surface.toBlob(
+          data => data ? resolve(data) : reject(Error("Could not convert this image.")), "image/png"
+        ));
+      }
+      const mediaId = await saveAssetBlob(attachment);
       const imageElement = CanvasElementSchema.parse({
         type: "image",
         mediaId,
@@ -1455,11 +1511,7 @@ export function CanvasEditor({
     let live=true;
     const timer=window.setTimeout(async()=>{
       try {
-        const math=window.MathJax;
-        if(!math)return;
-        await math.startup.promise;
-        const node=await math.tex2svgPromise(formulaSource.trim(),{display:true});
-        const svg=node.querySelector("svg");
+        const svg=await formulaSvg(formulaSource.trim());
         if(live && svg)setPreview("data:image/svg+xml;charset=utf-8,"+encodeURIComponent(new XMLSerializer().serializeToString(svg)));
       } catch { if(live)setPreview(""); }
     },220);
@@ -1474,13 +1526,7 @@ export function CanvasEditor({
       return;
     }
     try {
-      const mathJax = window.MathJax;
-      if (!mathJax) throw new Error("The local MathJax renderer did not load.");
-      await mathJax.startup.promise;
-      const rendered = await mathJax.tex2svgPromise(latex, { display: true });
-      const svg = rendered.querySelector("svg");
-      if (!svg) throw new Error("MathJax could not render this formula.");
-
+      const svg = await formulaSvg(latex);
       const current = elementsRef.current;
       const editIndex = formulaEditIndex;
       const existing = editIndex === null ? null : current[editIndex];
@@ -1519,6 +1565,9 @@ export function CanvasEditor({
   const [calculator,setCalculator]=useState(false);
   const [editingText,setEditingText]=useState<number|null>(null);
   const [fontSize,setFontSize]=useState(18),[fontFace,setFontFace]=useState("system-ui"),[url,setUrl]=useState("");
+  const [textStyle,setTextStyle]=useState<TextStyle>("plain");
+  const [checkedLines,setCheckedLines]=useState<number[]>([]);
+  const [noteLink,setNoteLink]=useState<{id:string;page:number;uid?:string}>();
   const [textWidth,setTextWidth]=useState(0);
   const previewGraph=useRef<HTMLCanvasElement>(null);
   const handleGraphSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -1762,13 +1811,7 @@ export function CanvasEditor({
       }
       if (paper === "grid") for (let x = x0; x < x0 + w; x += 28) context.fillRect(x, y0, line, h);
     }
-    const paint=(item:CanvasElement)=>{
-      if(night && item.type==="formula")context.filter="invert(1)";
-      const ink=night && typeof item.color==="string" && /^#[01234][0-9a-f][012345][0-9a-f][0-7][0-9a-f]$/i.test(item.color)
-        ? {...item,color:"#e3ecf6"} : item;
-      drawElement(context,ink,mediaRef.current);
-      context.filter="none";
-    };
+    const paint=(item:CanvasElement)=>drawElement(context,item,mediaRef.current,night);
     if(elements.length<300)elements.forEach(paint);
     else{
       const key=JSON.stringify([viewport,size,pixelRatio,night,mediaRevision]);
@@ -1778,10 +1821,7 @@ export function CanvasEditor({
         layer.width=canvas.width;layer.height=canvas.height;
         const ctx=layer.getContext("2d")!;
         ctx.setTransform(context.getTransform());
-        for(const item of elements){
-          ctx.filter=night&&item.type==="formula"?"invert(1)":"none";
-          drawElement(ctx,night&&typeof item.color==="string"&&/^#[01234][0-9a-f][012345][0-9a-f][0-7][0-9a-f]$/i.test(item.color)?{...item,color:"#e3ecf6"}:item,mediaRef.current);
-        }
+        for(const item of elements)drawElement(ctx,item,mediaRef.current,night);
         cached={items:elements,key,canvas:layer};sceneCache.current=cached;
       }
       context.save();context.resetTransform();context.drawImage(cached.canvas,0,0);context.restore();
@@ -1835,9 +1875,8 @@ export function CanvasEditor({
       context.beginPath(); context.arc(x,y,4*unit,0,Math.PI*2); context.fill(); context.stroke();
     };
     if (tool === "nodes") {
-      cloneElements(elements).forEach((item,index)=>{
+      elements.forEach((item,index)=>{
         if(item.hidden||item.locked)return;
-        geometry.bakeElementTransform(item);
         geometry.getEditableNodes(item).forEach(node=>{
           handle(node.point);
           if(nodeGroup.some(g=>g.index===index&&g.id===node.id)){
@@ -1952,7 +1991,7 @@ export function CanvasEditor({
     if (tool === "pan" || spacePressedRef.current) {
       gestureRef.current = { kind: "pan", pointerId: event.pointerId, start: screen, panX: viewport.panX, panY: viewport.panY };
     } else if (tool==="text") {
-      setEditingText(null);setUrl("");setTextValue(""); setTextAt(world);
+      setEditingText(null);setTextWidth(480);setUrl("");setTextStyle("plain");setCheckedLines([]);setNoteLink(undefined);setTextValue(""); setTextAt(world);
     } else if (tool==="measure") {
       if(anglePoints.length && Math.hypot(world.x-anglePoints[0].x,world.y-anglePoints[0].y)<1)return;
       if (anglePoints.length < 2) { setAnglePoints([...anglePoints,world]); return; }
@@ -1980,9 +2019,8 @@ export function CanvasEditor({
         index:selectedIndexes[0]??-1,node:"",pointerId:event.pointerId};
       if (tool==="nodes") {
         let distance=12/viewport.zoom;
-        cloneElements(before).forEach((item,index)=>{
+        before.forEach((item,index)=>{
           if(item.locked||item.hidden)return;
-          geometry.bakeElementTransform(item);
           for(const node of geometry.getEditableNodes(item)) {
             const d=Math.hypot(world.x-node.point.x,world.y-node.point.y);
             if(d<=distance){distance=d;g.node=node.id;g.index=index;}
@@ -2070,7 +2108,7 @@ export function CanvasEditor({
   const cutInk = (items:CanvasElement[],point:Point) => items.flatMap(item=>{
     if(item.locked||item.hidden||item.type!=="stroke")return [item];
     const copy=structuredClone(item);
-    geometry.bakeElementTransform(copy);
+    geometry.bakeStrokeTransform(copy);
     const cut=geometry.eraseStrokeAt(copy,point,ink.radius/viewport.zoom);
     return cut.changed ? cut.elements : [item];
   });
@@ -2144,7 +2182,7 @@ export function CanvasEditor({
             const dx=point.x-gesture.points[0].x,dy=point.y-gesture.points[0].y;
             for(const index of new Set(nodeGroup.map(n=>n.index))){
               if(!next[index]||next[index].locked||next[index].hidden)continue;
-              const target=structuredClone(next[index]);geometry.bakeElementTransform(target);
+              const target=structuredClone(next[index]);
               const nodes=geometry.getEditableNodes(target).filter(n=>nodeGroup.some(g=>g.index===index&&g.id===n.id));
               for(const n of nodes)geometry.moveEditableNode(target,n.id,{x:n.point.x+dx,y:n.point.y+dy});
               if(!CanvasElementSchema.safeParse(target).success)return;
@@ -2381,7 +2419,7 @@ export function CanvasEditor({
         {selected?.type==="text" && <button onClick={()=>{
           setEditingText(selectedIndexes[0]);setTextAt({x:selected.x,y:selected.y});setTextValue(selected.text);
           setFontFace(String(selected.fontFace??"system-ui"));setFontSize(Number(selected.fontSize??18));
-          setUrl(String(selected.url??""));setTextWidth(Number(selected.textWidth??0));
+          setTextStyle(selected.textStyle??"plain");setCheckedLines(selected.checkedLines??[]);setNoteLink(selected.noteLink);setUrl(String(selected.url??""));setTextWidth(Number(selected.textWidth??0));
         }}>Edit text</button>}
         {selectedFormulaIndex !== null &&
           <button type="button" onClick={() => openFormulaDialog(selectedFormulaIndex)}>Edit formula</button>}
@@ -2456,6 +2494,7 @@ export function CanvasEditor({
         {!pdf && <button title="Add page" aria-label="Add page" disabled={sheetCount>=500} onClick={()=>void sheetAction("add")}><Icon name="plus"/></button>}
       </div>
       {panel==="page" && <div className="floating page-menu">
+        <button onClick={()=>{setPanel(null);setOcrOpen(true);}}>Read text with local OCR</button>
         <form onSubmit={e=>{e.preventDefault();jump(Number(new FormData(e.currentTarget).get("number")));}}>
           <label>Go to page<input name="number" type="number" min={1} max={pdf?.pageCount??sheetCount} required defaultValue={pageNumber}/></label><button>Go</button>
         </form>
@@ -2485,7 +2524,7 @@ export function CanvasEditor({
       </div>
       {tool==="measure" && <small className="tool-advice">{["Click the vertex","Choose the first ray","Choose the second ray"][anglePoints.length]}</small>}
       {pdfError && <div className="error-banner" role="alert">{pdfError}</div>}
-      {renderError && <div className="error-banner" role="alert">{renderError}</div>}
+      {renderError && <div className="error-banner" role="alert">{renderError} <button onClick={()=>retryMedia(n=>n+1)}>Retry</button></div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
       {error&&hasPendingSave&&<button className="rescue-note" onClick={async()=>{
         try{
@@ -2532,19 +2571,25 @@ export function CanvasEditor({
         }}>{guide.kind==="Compass"?guide.sweep===360?"Draw circle":"Draw arc":"Draw line"}</button>
         <button aria-label="Close instruments" onClick={()=>setGuide(null)}>×</button>
       </div>}
+      {ocrOpen&&<OcrPanel capture={()=>canvasRef.current} close={()=>setOcrOpen(false)} insert={text=>commitElement({type:"text",...screenToWorld({x:40,y:80},viewport),text,color,textWidth:480})}/>}
       {calculator && <Calculator close={()=>setCalculator(false)} insert={text=>{commitElement({type:"text",...screenToWorld({x:size.width/3,y:size.height/2},viewport),text,color});setCalculator(false);}}/>}
       {textAt && <div className="dialog-backdrop"><section role="dialog" aria-modal="true" aria-label="Add text" className="library-dialog canvas-authoring-dialog">
         <form onSubmit={e=>{e.preventDefault();if(!textValue.trim())return;
           const old=editingText===null?undefined:elementsRef.current[editingText];
-          const item=CanvasElementSchema.parse({...old,type:"text",...textAt,text:textValue,color:old?.color??color,fontSize,fontFace,url,textWidth});
+          const item=CanvasElementSchema.parse({...old,type:"text",...textAt,text:textValue,color:old?.color??color,fontSize,fontFace,url,textWidth,textStyle,checkedLines,noteLink});
           if(editingText===null)commitElement(item);
           else replaceScene(elementsRef.current.map((el,i)=>i===editingText?item:el));
           setTextAt(null);}}>
+          <label>Link to note<select value={noteLink?.id??""} onChange={e=>setNoteLink(e.target.value?{id:e.target.value,page:1,uid:linkNotes.find(n=>n.id===e.target.value)?.document.sheets?.[0]?.uid}:undefined)}><option value="">None</option>{linkNotes.map(n=><option key={n.id} value={n.id}>{n.title}</option>)}</select></label>
+          {noteLink&&<label>Linked page<input type="number" min="1" max={linkNotes.find(n=>n.id===noteLink.id)?.document.pdf?.pageCount??linkNotes.find(n=>n.id===noteLink.id)?.document.sheets?.length??1} value={noteLink.page} onChange={e=>setNoteLink({...noteLink,page:Number(e.target.value),uid:linkNotes.find(n=>n.id===noteLink.id)?.document.sheets?.[Number(e.target.value)-1]?.uid})}/></label>}
+          <label>Paragraph style<select value={textStyle} onChange={e=>{setTextStyle(e.target.value as TextStyle);if(!textWidth)setTextWidth(480);}}>
+            {["plain","heading","bullet","numbered","checklist"].map(s=><option key={s}>{s}</option>)}</select></label>
+          {textStyle==="checklist" && textValue.split("\n").map((line,i)=><label key={i}><input type="checkbox" checked={checkedLines.includes(i)} onChange={e=>setCheckedLines(e.target.checked?[...checkedLines,i]:checkedLines.filter(n=>n!==i))}/>{line}</label>)}
           <label>Font<select value={fontFace} onChange={e=>setFontFace(e.target.value)}>{["system-ui","Nirmala UI","Noto Sans Bengali","serif","monospace"].map(f=><option key={f}>{f}</option>)}</select></label>
           <label>Size<input type="number" min="6" max="240" value={fontSize} onChange={e=>setFontSize(+e.target.value)}/></label>
           <label>Text width (0 auto)<input type="number" min="0" max="4000" value={textWidth} onChange={e=>setTextWidth(+e.target.value)}/></label>
           <label>PDF link<input type="url" pattern="https?://.+" maxLength={1500} value={url} onChange={e=>setUrl(e.target.value)}/></label>
-          <label>Canvas text<textarea autoFocus required rows={4} maxLength={4000} value={textValue}
+          <label>Canvas text<textarea autoFocus required rows={4} maxLength={100000} value={textValue}
             onKeyDown={e=>{if(e.key==="Escape")setTextAt(null);}} onChange={e=>setTextValue(e.target.value)}/></label>
           <div className="dialog-actions"><button type="button" className="secondary-button" onClick={()=>setTextAt(null)}>Cancel</button>
           <button type="submit" className="primary-button">{editingText===null?"Insert text":"Save text"}</button></div>

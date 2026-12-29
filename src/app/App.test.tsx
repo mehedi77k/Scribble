@@ -5,6 +5,8 @@ import { libraryDb } from "../storage/library-db";
 
 beforeEach(async () => {
   localStorage.clear();
+  sessionStorage.clear();
+  history.replaceState({scribbleLibrary:true}, "");
   await libraryDb.delete();
   await libraryDb.open();
 });
@@ -27,7 +29,7 @@ describe("Phase 1 notebook library", () => {
       expect(note?.title).toBe("Statics review");
       expect(note?.tags).toEqual(["engineering", "exam"]);
     });
-    expect(localStorage.getItem("engineering-academic-active-note-v1")).toBeTruthy();
+    expect(sessionStorage.getItem("engineering-academic-active-note-v1")).toBeTruthy();
   });
 });
 

@@ -7,5 +7,5 @@ export function pointInPolygon(p:Point,polygon:Point[]):boolean;
 export function getSnappedPoint(p:Point,els:Element[],zoom:number,options:Record<string,boolean>):Point;
 export function trimLineAt(p:Point,els:Element[],zoom:number):boolean;
 export function eraseStrokeAt(el:Element,p:Point,r:number):{elements:Element[];changed:boolean};
-export function bakeElementTransform(el:Element):void;
+export function bakeStrokeTransform(el:Element):void;
 export function getElementBounds(el:Element):{x:number;y:number;width:number;height:number};

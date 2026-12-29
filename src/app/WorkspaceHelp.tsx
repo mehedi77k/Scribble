@@ -32,7 +32,7 @@ export function WorkspaceHelp(){
   }}>
    <form method="dialog"><button className="close-help">Close</button></form>
    <h2 id="help-title">Scribble · Offline help</h2>
-   <p>Notes live in this browser profile. Clearing site data can erase them. Use Backup to keep a separate library file. Export this note saves one .anote. Import restores a copy in a new folder.</p>
+   <p>New notes, imports and attachments belong to this tab. Restore the same tab within 5 minutes of closing. After that, temporary notes expire and Scribble removes them when it can run again. Older permanent notes are shared in this browser profile. Use separate profiles on shared devices. Clearing site data erases local notes. Use Backup to keep a separate library file. Export this note saves one .anote. Import restores a copy in a new folder.</p>
    <small>{estimate}</small>
    {update&&<p>Update ready. Wait for Saved, close all Scribble tabs and reopen.</p>}
    <h3>Keyboard</h3>

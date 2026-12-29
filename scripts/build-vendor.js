@@ -1,8 +1,7 @@
-const fs = require("node:fs/promises");
-const path = require("node:path");
-const esbuild = require("esbuild");
+import fs from "node:fs/promises";
+import path from "node:path";
 
-const root = path.resolve(__dirname, "..");
+const root = path.resolve(import.meta.dirname, "..");
 const vendor = path.join(root, "vendor");
 const modules = path.join(root, "node_modules");
 
@@ -15,20 +14,6 @@ async function main() {
   await fs.rm(vendor, { recursive: true, force: true });
   await fs.mkdir(vendor, { recursive: true });
 
-  await esbuild.build({
-    entryPoints: [path.join(root, "scripts", "browser-engines.js")],
-    bundle: true,
-    minify: true,
-    platform: "browser",
-    format: "iife",
-    target: ["es2022"],
-    outfile: path.join(vendor, "engines.js")
-  });
-
-  await copy(
-    path.join(modules, "pdfjs-dist", "build", "pdf.worker.min.mjs"),
-    path.join(vendor, "pdf.worker.min.mjs")
-  );
   await fs.cp(
     path.join(modules, "pdfjs-dist", "cmaps"),
     path.join(vendor, "pdfjs", "cmaps"),
@@ -62,8 +47,7 @@ async function main() {
   const licenses = [
     ["pdfjs-dist", "LICENSE"],
     ["mathjax", "LICENSE"],
-    ["mathjs", "LICENSE"],
-    ["esbuild", "LICENSE.md"]
+    ["mathjs", "LICENSE"]
   ];
   for (const [packageName, licenseName] of licenses) {
     await copy(

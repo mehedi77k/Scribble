@@ -28,7 +28,9 @@ function isMathNode(value: unknown): value is MathNode {
     "compile" in value && typeof value.compile === "function";
 }
 
-function validateExpressionNode(node: MathNode, variable: string): boolean {
+function validateExpressionNode(node: MathNode, variable: string, budget = { remaining: 256 }): boolean {
+  // Percent additions can expand the parsed tree far beyond the input length.
+  if (--budget.remaining < 0) return false;
   if (node.type === "ConstantNode" && "value" in node) {
     return typeof node.value === "number" && Number.isFinite(node.value);
   }
@@ -36,12 +38,12 @@ function validateExpressionNode(node: MathNode, variable: string): boolean {
     return typeof node.name === "string" && (node.name === variable || (variable==="xy" && ["x","y"].includes(node.name)) || node.name === "pi" || node.name === "e");
   }
   if (node.type === "ParenthesisNode" && "content" in node) {
-    return isMathNode(node.content) && validateExpressionNode(node.content, variable);
+    return isMathNode(node.content) && validateExpressionNode(node.content, variable, budget);
   }
   if (node.type === "OperatorNode" && "op" in node && "args" in node) {
     return typeof node.op === "string" && supportedOperators.has(node.op) &&
       Array.isArray(node.args) && node.args.every(argument =>
-        isMathNode(argument) && validateExpressionNode(argument, variable),
+        isMathNode(argument) && validateExpressionNode(argument, variable, budget),
       );
   }
   if (node.type === "FunctionNode" && "fn" in node && "args" in node) {
@@ -51,7 +53,7 @@ function validateExpressionNode(node: MathNode, variable: string): boolean {
       supportedFunctions.has(functionNode.name) &&
       "isSymbolNode" in functionNode && functionNode.isSymbolNode === true &&
       Array.isArray(node.args) && node.args.every(argument =>
-        isMathNode(argument) && validateExpressionNode(argument, variable),
+        isMathNode(argument) && validateExpressionNode(argument, variable, budget),
       );
   }
   return false;
@@ -161,17 +163,7 @@ export function createGraphElement(options: GraphOptions, center: Point, color: 
   });
 }
 
-export function calculate(source:string,degrees:boolean){
-  const clean=source.replaceAll("×","*").replaceAll("÷","/").replaceAll("π","pi").replaceAll("−","-");
-  const compiled=compileExpression(clean,"");
-  const result=compiled.evaluate(degrees?{
-    sin:(n:number)=>Math.sin(n*Math.PI/180),cos:(n:number)=>Math.cos(n*Math.PI/180),
-    tan:(n:number)=>Math.tan(n*Math.PI/180),asin:(n:number)=>Math.asin(n)*180/Math.PI,
-    acos:(n:number)=>Math.acos(n)*180/Math.PI,atan:(n:number)=>Math.atan(n)*180/Math.PI
-  }:{});
-  if(typeof result!=="number"||!Number.isFinite(result))throw Error("No finite real result");
-  return Number(result.toPrecision(12));
-}
+export { calculate } from "./scientific";
 
 function additionalPlots(o:GraphOptions){
   const series=o.series?.trim()||"",pointTable=o.pointTable?.trim()||"";

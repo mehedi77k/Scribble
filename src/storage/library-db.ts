@@ -39,6 +39,10 @@ export class LibraryDatabase extends Dexie {
     this.version(2).stores({
       notes: "&id,title,createdAt,updatedAt,folderId,favorite,trashedAt,sessionId,*tags",
     });
+    this.version(3).stores({
+      folders: "&id,parentId,updatedAt,sessionId",
+      assets: "&id,mediaType,createdAt,sessionId",
+    });
   }
 }
 

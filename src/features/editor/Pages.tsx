@@ -1,6 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import * as pdfjs from "pdfjs-dist";
-import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { openPdf } from "../../boot";
 import type {Sheet,CanvasElement,LegacyNoteDocument} from "../../domain/models";
 import {getAssetBlob,saveAssetBlob,getPageElements} from "../../storage/library-repository";
 
@@ -21,8 +20,7 @@ async function templateFile(file:File){
  const canvas=document.createElement("canvas");
  const ctx=canvas.getContext("2d")!;
  if(file.type==="application/pdf"){
-   pdfjs.GlobalWorkerOptions.workerSrc=worker;
-   const task=pdfjs.getDocument({data:await file.arrayBuffer()});
+   const task=openPdf(await file.arrayBuffer());
    try{
      const doc=await task.promise;
      const n=doc.numPages===1?1:Number(prompt("Template page (1–"+doc.numPages+")","1"));
@@ -84,14 +82,13 @@ export function PageBrowser({noteId,page,count,sheets,pdf,jump,paint}:BrowserPro
  const container=useRef<HTMLDivElement>(null);
  const search=useRef<AbortController|null>(null);
  useEffect(()=>{
-   let ended=false,task:ReturnType<typeof pdfjs.getDocument>|undefined;
+   let ended=false,task:ReturnType<typeof openPdf>|undefined;
    async function render(){
      let doc;
      if(pdf){
        const blob=await getAssetBlob(pdf.mediaId);if(!blob||ended)return;
-       pdfjs.GlobalWorkerOptions.workerSrc=worker;
        const data=await blob.arrayBuffer();if(ended)return;
-       task=pdfjs.getDocument({data});doc=await task.promise;
+       task=openPdf(data);doc=await task.promise;
      }
      for(let i=start;i<Math.min(count,start+6)&&!ended;i++){
        const c=container.current?.querySelectorAll("canvas")[i-start];if(!c)return;
@@ -126,7 +123,7 @@ export function PageBrowser({noteId,page,count,sheets,pdf,jump,paint}:BrowserPro
    setStatus("Searching…");
    try{
      const blob=await getAssetBlob(pdf.mediaId);if(!blob)throw Error();
-     const task=pdfjs.getDocument({data:await blob.arrayBuffer()});
+     const task=openPdf(await blob.arrayBuffer());
      signal.addEventListener("abort",()=>void task.destroy(),{once:true});
      try{
        const doc=await task.promise;

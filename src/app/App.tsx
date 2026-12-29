@@ -1,9 +1,11 @@
+import {NotebookTools} from "./NotebookTools";
+import {getNote} from "../storage/library-repository";
+import type {SearchHit} from "../storage/notebook-tools";
 import {WorkspaceHelp,useDialogKeys} from "./WorkspaceHelp";
 import {FolderSync} from "../storage/FolderSync";
 import { Icon } from "../Icon";
-import * as pdfjs from "pdfjs-dist";
-import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { backupLibrary, restoreLibrary, folderBackup } from "../storage/backup";
+import { openPdf } from "../boot";
+import { downloadNote, backupLibrary, restoreLibrary, folderBackup } from "../storage/backup";
 import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import {
   createFolder,
@@ -21,7 +23,9 @@ import {
   setFavorite,
   trashNote,
   updateNoteMetadata,
-  setActiveSession,
+  initializeSession,
+  markSessionClosed,
+  maintainSession,
   removeExpiredSessionNotes,
 } from "../storage/library-repository";
 import { libraryDb } from "../storage/library-db";
@@ -30,6 +34,7 @@ import type { FolderRecord, NoteRecord } from "../domain/models";
 import { CanvasEditor } from "../features/editor/CanvasEditor";
 
 const ACTIVE_NOTE_KEY = "engineering-academic-active-note-v1";
+const sessionNotice = "New notes are temporary. Restore this tab within 5 minutes or keep a backup. Older notes are preserved.";
 const RECENT_LIMIT = 5;
 
 type Scope = "all" | "favorites" | "recent" | "trash" | `folder:${string}`;
@@ -73,22 +78,7 @@ function formatDate(timestamp: number): string {
 
 export function App() {
   useDialogKeys();
-  useEffect(() => {
-    const key = "scribble-session-id";
-    const sessionId = sessionStorage.getItem(key) || crypto.randomUUID();
-    sessionStorage.setItem(key, sessionId);
-    setActiveSession(sessionId);
-    void removeExpiredSessionNotes();
-    const markClosed = () => {
-      const raw = localStorage.getItem("scribble-session-closures");
-      let closures: Record<string, number> = {};
-      try { closures = raw ? JSON.parse(raw) as Record<string, number> : {}; } catch { /* reset */ }
-      closures[sessionId] = Date.now();
-      localStorage.setItem("scribble-session-closures", JSON.stringify(closures));
-    };
-    window.addEventListener("pagehide", markClosed);
-    return () => window.removeEventListener("pagehide", markClosed);
-  }, []);
+  const [initialized, setInitialized] = useState(false);
   const [notes, setNotes] = useState<NoteRecord[]>([]);
   const [folders, setFolders] = useState<FolderRecord[]>([]);
   const [scope, setScope] = useState<Scope>("all");
@@ -102,6 +92,19 @@ export function App() {
   const [view, setView] = useState<"library" | "editor">("library");
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [focus,setFocus]=useState<{x:number;y:number;nonce:number}>();
+  const openResult=async(hit:SearchHit)=>{
+    const note=await getNote(hit.id);
+    if(!note||note.trashedAt!==null)throw Error("Linked note unavailable in this session.");
+    const page=hit.uid?(note.document.sheets?.findIndex(s=>s.uid===hit.uid)??-1)+1:hit.page;
+    if(!page)throw Error("Linked page was removed.");
+    if(note.document.pdf)await setPdfCurrentPage(note.id,page);
+    else if(note.document.sheets)await changeSheet(note.id,"jump:"+page);
+    await refreshLibrary();
+    const current=await getNote(note.id);
+    if(current)openCanvas(current);
+    setFocus(previous=>({x:hit.x??0,y:hit.y??0,nonce:(previous?.nonce??0)+1}));
+  };
   const [sortBy, setSortBy] = useState<"updatedAt" | "createdAt" | "title">("updatedAt");
   const [saveState, setSaveState] = useState<SaveState>("loading");
   const [online, setOnline] = useState(navigator.onLine);
@@ -121,28 +124,32 @@ export function App() {
 
   useEffect(() => {
     let cancelled = false;
+    let running = false;
+    let ready = false;
     const initialize = async () => {
       try {
         await libraryDb.open();
-        const direct = import.meta.env.MODE !== "test" && location.pathname === "/" &&
-          !new URLSearchParams(location.search).has("library");
+        const direct = !history.state?.scribbleLibrary;
         const prepare = async () => {
-          if(cancelled)return;
-          try { await migrateLegacyWorkspace(); }
-          catch(err) {setWarning(messageFor(err));return;}
-          if(direct && !cancelled && !(await libraryDb.notes.count()) && !(await libraryDb.meta.get("first-run"))) {
+          if (cancelled) return;
+          await initializeSession();
+          await migrateLegacyWorkspace().catch(err => setWarning(messageFor(err)));
+          await removeExpiredSessionNotes();
+          if (direct && !cancelled && !(await listNotes()).length) {
             await createNote("Quick Note");
           }
-          if(direct && !cancelled)await libraryDb.meta.put({key:"first-run",value:true});
         };
-        if(navigator.locks)await navigator.locks.request("scribble-initialize",prepare);
+        if (navigator.locks) await navigator.locks.request("scribble-initialize", prepare);
         else await prepare();
+        if (cancelled) return;
+        ready = true;
         const [nextNotes, nextFolders] = await Promise.all([listNotes(), listFolders()]);
         if (cancelled) return;
         setNotes(nextNotes);
         setFolders(nextFolders);
+        setInitialized(true);
         const availableNotes = nextNotes.filter(note => note.trashedAt === null);
-        const storedActiveId = localStorage.getItem(ACTIVE_NOTE_KEY);
+        const storedActiveId = sessionStorage.getItem(ACTIVE_NOTE_KEY);
         const nextActive = availableNotes.find(note => note.id === storedActiveId) ?? availableNotes[0];
         setActiveNoteId(nextActive?.id ?? null);
         if(direct && nextActive)setView("editor");
@@ -158,7 +165,28 @@ export function App() {
     const onWarning=(e:Event)=>setWarning((e as CustomEvent<string>).detail);
     window.addEventListener("scribble-mirror-warning",onWarning);
     void initialize();
+    const checkSession = async () => {
+      if (cancelled || running || !ready) return;
+      running = true;
+      try {
+        if (!await maintainSession() && !cancelled) location.reload();
+      } catch (err) {
+        if (!cancelled) setWarning(messageFor(err));
+      } finally { running = false; }
+    };
+    const resume = (event: PageTransitionEvent) => {
+      if (event.persisted) location.reload();
+    };
+    const hide = () => {
+      ready = false;
+      markSessionClosed();
+    };
+    const tick = window.setInterval(checkSession, 30_000);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", resume);
+    document.addEventListener("visibilitychange", checkSession);
     const handleOnline = () => {
+      void checkSession();
       setOnline(true);
       setSaveState(current => current === "failed" ? current : "saved");
     };
@@ -170,6 +198,10 @@ export function App() {
     window.addEventListener("offline", handleOffline);
     return () => {
       cancelled = true;
+      clearInterval(tick);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", resume);
+      document.removeEventListener("visibilitychange", checkSession);
       window.removeEventListener("scribble-mirror-warning",onWarning);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
@@ -183,7 +215,7 @@ export function App() {
     setNoteTags(note?.tags.join(", ") ?? "");
     if (note && note.trashedAt === null) {
       try {
-        localStorage.setItem(ACTIVE_NOTE_KEY, note.id);
+        sessionStorage.setItem(ACTIVE_NOTE_KEY, note.id);
       } catch (storageError) {
         console.error("Could not persist the active note selection.", storageError);
       }
@@ -345,13 +377,12 @@ export function App() {
   const [accent,setAccent]=useState(()=>localStorage.getItem("scribble-accent")||"sky");
   const importPdf=async(file:File)=>{
     if(file.size>100*1024*1024)throw new Error("PDF files must be 100 MB or smaller.");
-    pdfjs.GlobalWorkerOptions.workerSrc=pdfWorker;
-    let cancelled=false,task:ReturnType<typeof pdfjs.getDocument>|undefined;
+    let cancelled=false,task:ReturnType<typeof openPdf>|undefined;
     const cancel=()=>{cancelled=true;void task?.destroy();};
     setImporting({cancel,status:"Reading PDF…"});
     try{
       const data=await file.arrayBuffer();if(cancelled)return;
-      task=pdfjs.getDocument({data});
+      task=openPdf(data);
       setImporting({cancel,status:"Checking pages…"});
       const pdf=await task.promise;
       if(cancelled)return;
@@ -421,7 +452,13 @@ export function App() {
   const studio=view==="editor" && !!activeNote;
   const busy=saveState==="saving";
   const [blocked,setBlocked]=useState(false);
-  const goLibrary=()=>{if(!busy && !blocked)window.location.assign("/?library")};
+  const goLibrary = () => {
+    if (busy || blocked) return;
+    history.replaceState({ ...history.state, scribbleLibrary: true }, "");
+    setScope("all");
+    setSearch("");
+    setView("library");
+  };
   const toggleExplorer=()=>{
     if(window.innerWidth>=960)try{localStorage.setItem("scribble-sidebar",sidebar?"closed":"open");}catch{/* optional */}
     setSidebar(!sidebar);
@@ -437,6 +474,14 @@ export function App() {
         : scope === "trash" ? "Trash"
           : folders.find(folder => folder.id === scope.slice("folder:".length))?.name ?? "Folder";
 
+  if (!initialized) {
+    if (!error) return null;
+    return <main className="empty-state" role="alert">
+      <p>{error}</p>
+      <button className="primary-button" onClick={() => location.reload()}>Retry</button>
+    </main>;
+  }
+
   return (
     <div data-accent={accent} data-theme={theme} className={"library-app"+(dark?" night":"")+(studio?" studio":"")+(studio && sidebar?" explorer-open":"")}>
       {importing&&<div className="floating task-progress"><span role="status">{importing.status}</span><button onClick={importing.cancel}>Cancel import</button></div>}
@@ -444,15 +489,21 @@ export function App() {
         onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file) void runAction(()=>importPdf(file));}}/>
       <header className="library-header">
         {studio && <button className="square menu-key" title="Toggle Explorer (B)" aria-label="Toggle Explorer" aria-expanded={sidebar} onClick={toggleExplorer}><Icon name="sidebar"/></button>}
-        <a className="workspace-brand" href="/" aria-label="Scribble home" onClick={e=>{if(studio)e.preventDefault();}}>
+        <a className="workspace-brand" href="/" aria-label="Scribble home" onClick={e=>{
+          e.preventDefault();
+          if(!studio && activeNote && !activeNote.trashedAt && !busy && !blocked){
+            history.replaceState({ ...history.state, scribbleLibrary: false }, "");
+            openCanvas(activeNote);
+          }
+        }}>
           <span className="ink-logo"><Icon name="brand"/></span><span>Scribble</span>
         </a>
-        <div className={`save-indicator ${saveState}`} role="status" aria-live="polite">
+        <div title={sessionNotice} className={`save-indicator ${saveState}`} role="status" aria-live="polite">
           <span aria-hidden="true" />
           {saveState === "loading" ? "Loading"
             : saveState === "saving" ? "Saving"
               : saveState === "failed" ? "Save failed"
-                : saveState === "offline" || !online ? "Offline · saved locally" : "Saved"}
+                : saveState === "offline" || !online ? "Offline · saved locally" : activeNote?.sessionId ? "Saved in this tab" : "Saved"}
         </div>
         <button className="header-library-button theme-button" aria-label="Toggle dark mode" aria-pressed={dark}
           onClick={()=>{const next=dark?"clean-light":"midnight";setTheme(next);localStorage.setItem("scribble-theme",next);localStorage.setItem("workspace-theme",dark?"light":"dark");}} title="Switch light/dark theme"><Icon name={dark?"sun":"moon"}/></button>
@@ -460,9 +511,9 @@ export function App() {
 
       {warning && <div className="mirror-alert" role="alert">{warning}<button onClick={()=>setWarning("")}>Dismiss</button></div>}
       <div className={`library-layout${view === "editor" ? " editor-open" : ""}`}>
-        {studio && <>
-          {sidebar&&<button className="drawer-shade" aria-label="Close notes" onClick={toggleExplorer}/>}
-          <aside className="explorer" hidden={!sidebar} aria-label="Explorer">
+          {studio && sidebar&&<button className="drawer-shade" aria-label="Close notes" onClick={toggleExplorer}/>}
+          <aside className="explorer" hidden={!studio || !sidebar} aria-label="Explorer">
+            {studio && <>
             <div className="explorer-title"><strong>Explorer</strong><button className="square" aria-label="Open library" title="Library & folders" disabled={busy||blocked} onClick={goLibrary}><Icon name="book"/></button></div>
             <div className="file-pair">
               <button className="new" aria-label="New note" disabled={busy||blocked} onClick={createAndOpen}><Icon name="plus"/>New note</button>
@@ -487,11 +538,16 @@ export function App() {
                 {folders.map(f=><button key={f.id} disabled={busy||blocked} onClick={()=>{setScope(`folder:${f.id}`);setSearch("");setView("library");}}><Icon name="folder"/>{f.name}</button>)}
               </details>}
             </div>
+            </>}
             <footer>
+              {studio && <>
               <label className="accent-picker">Theme<select aria-label="Theme" value={theme} onChange={e=>{setTheme(e.target.value);try{localStorage.setItem("scribble-theme",e.target.value);localStorage.setItem("workspace-theme",THEMES.find(item=>item.id===e.target.value)?.dark?"dark":"light");}catch{/* session */}}}>{THEMES.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
               <label className="accent-picker">Accent<select value={accent} onChange={e=>{setAccent(e.target.value);try{localStorage.setItem("scribble-accent",e.target.value);}catch{/* session */}}}><option value="sky">Sky</option><option value="mint">Mint</option><option value="violet">Violet</option><option value="amber">Amber</option></select></label>
               <WorkspaceHelp/>
-              <FolderSync/>
+              </>}
+              <NotebookTools notes={notes} note={activeNote} busy={busy||blocked} onOpen={openResult} onRefresh={refreshLibrary}/>
+              <FolderSync busy={busy || blocked}/>
+              {studio && <>
               <button className="visit-library" disabled={busy||blocked} onClick={goLibrary}><Icon name="folder"/> Library &amp; folders <span>↗</span></button>
               <div className="file-pair"><button disabled={busy||blocked} onClick={()=>document.getElementById("restore-file")?.click()} title="Import GOAT Note, .anote or JSON"><Icon name="upload"/>Import</button>
               <button disabled={busy||blocked} onClick={()=>void runAction(backupLibrary)}><Icon name="download"/>Backup</button></div>
@@ -499,14 +555,15 @@ export function App() {
                 const file=e.target.files?.[0];e.target.value="";
                 if(file)void runAction(async()=>{const problem=await restoreLibrary(file);if(problem)setWarning(problem);});
               }}/>
-              <div className="storage-line"><i/>On this device</div>
+              <button disabled={busy||blocked} className="visit-library" onClick={()=>activeNote && void runAction(()=>downloadNote(activeNote))}>Save a copy to device</button>
+              <div className="storage-line" title={sessionNotice}><i/>New notes expire 5 min after closing</div>
+              </>}
             </footer>
           </aside>
-        </>}
         {view === "library" && <aside className="library-sidebar" aria-label="Notebook library">
           <div className="sidebar-heading">
             <div>
-              <p className="eyebrow">YOUR WORKSPACE</p>
+              <p className="eyebrow" title={sessionNotice}>YOUR WORKSPACE</p>
               <h1>Library</h1>
             </div>
             <button className="primary-button compact" type="button" onClick={() => void handleCreateNote()}>
@@ -652,6 +709,8 @@ export function App() {
                 {error && <div className="error-banner" role="alert">{error}</div>}
                 <CanvasEditor
                   key={`${activeNote.id}:${activeNote.document.pdf?.currentPage ?? activeNote.document.sheets?.[(activeNote.document.sheetNumber??1)-1]?.uid ?? activeNote.document.sheetNumber ?? 1}:${activeNote.document.sheetNumber??1}`}
+                  focus={focus}
+                  linkNotes={notes.filter(n=>n.trashedAt===null)}
                   hasDeleted={!!activeNote.document.removedPage}
                   dark={dark}
                   noteId={activeNote.id}

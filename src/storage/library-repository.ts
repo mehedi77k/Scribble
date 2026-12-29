@@ -1,9 +1,13 @@
+import Dexie from "dexie";
 import {forStorage,toBlob} from "./media";
 import { pageProjections } from "./legacy-migration";
 import { libraryDb } from "./library-db";
+import { expireSessions, getActiveSessionId, isVisible, refreshSession } from "./session";
+export { getActiveSessionId, initializeSession, markSessionClosed } from "./session";
 import {
   CanvasElementSchema,
   LegacyNoteSchema,
+  type AssetRecord,
   type CanvasElement,
   type FolderRecord,
   type NoteRecord,
@@ -20,22 +24,11 @@ const LEGACY_STORAGE_KEY = "scribble-workspace-v1";
 const PREVIOUS_LEGACY_STORAGE_KEY = "goat-note-workspace-v1";
 const LEGACY_MEDIA_DB = "scribble-media";
 const LEGACY_MEDIA_STORE = "assets";
-let activeSessionId: string | undefined;
 
-export function setActiveSession(id: string): void { activeSessionId = id; }
-
-export async function removeExpiredSessionNotes(now = Date.now()): Promise<void> {
-  const raw = localStorage.getItem("scribble-session-closures");
-  if (!raw) return;
-  let closures: Record<string, number>;
-  try { closures = JSON.parse(raw) as Record<string, number>; } catch { return; }
-  for (const [sessionId, closedAt] of Object.entries(closures)) {
-    if (sessionId === activeSessionId || now - closedAt < 5 * 60 * 1000) continue;
-    const notes = await libraryDb.notes.where("sessionId").equals(sessionId).toArray();
-    for (const note of notes) await permanentlyDeleteNote(note.id);
-    delete closures[sessionId];
-  }
-  localStorage.setItem("scribble-session-closures", JSON.stringify(closures));
+export async function maintainSession(now = Date.now()) {
+  if (!refreshSession(now)) return false;
+  await removeExpiredSessionNotes(now);
+  return true;
 }
 
 function openLegacyMediaDatabase(): Promise<IDBDatabase> {
@@ -88,6 +81,8 @@ async function syncLegacyMedia(document: NoteRecord["document"]): Promise<void> 
 
 export async function syncLegacyDocument(document: NoteRecord["document"]): Promise<string | null> {
   try {
+    const note = await getNote(document.id);
+    if (!note || note.sessionId || note.trashedAt) return null;
     await syncLegacyMedia(document);
     const latest = await libraryDb.notes.get(document.id);
     if (!latest || latest.trashedAt || latest.document.updatedAt > document.updatedAt) return null;
@@ -95,7 +90,7 @@ export async function syncLegacyDocument(document: NoteRecord["document"]): Prom
       localStorage.getItem(PREVIOUS_LEGACY_STORAGE_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) {
-      return "Classic view sync skipped because its saved notes have an invalid format.";
+      return "Local backup skipped because its saved notes have an invalid format.";
     }
     const legacyNotes = [...parsed];
     const existingIndex = legacyNotes.findIndex(note =>
@@ -113,34 +108,40 @@ export async function syncLegacyDocument(document: NoteRecord["document"]): Prom
     return null;
   } catch (error) {
     const detail = error instanceof Error ? error.message : "Unknown storage error.";
-    return `Workspace saved, but syncing Classic view failed: ${detail}`;
+    return `Workspace saved, but updating the local backup failed: ${detail}`;
   }
 }
 
 function checkLegacyRevision(note: NoteRecord) {
+  if (note.sessionId) return;
   const raw = localStorage.getItem(LEGACY_STORAGE_KEY) ?? localStorage.getItem(PREVIOUS_LEGACY_STORAGE_KEY) ?? "[]";
   const entries = JSON.parse(raw);
   if (!Array.isArray(entries)) throw new Error("Legacy storage is invalid.");
   const saved = entries.find(entry => entry?.id === note.id);
   if (saved?.updatedAt > note.sourceUpdatedAt || localStorage.getItem("scribble-removed:" + note.id)) {
-    throw new Error("This note changed in Classic view. Reload before editing.");
+    throw new Error("This note changed in another window. Reload before editing.");
   }
 }
 
 function removeLegacyCopy(id: string) {
+  let removed = false;
   for (const key of [LEGACY_STORAGE_KEY, PREVIOUS_LEGACY_STORAGE_KEY]) {
     const raw = localStorage.getItem(key);
     if (!raw) continue;
     const rows = JSON.parse(raw);
     if (!Array.isArray(rows)) throw new Error("Invalid legacy storage. Deletion cancelled.");
     const keep = rows.filter(row => row?.id !== id);
-    if (keep.length !== rows.length) localStorage.setItem(key, JSON.stringify(keep));
+    if (keep.length !== rows.length) {
+      localStorage.setItem(key, JSON.stringify(keep));
+      removed = true;
+    }
   }
+  return removed;
 }
 
 async function mirrorMetadata(noteId: string) {
-  const note = await libraryDb.notes.get(noteId);
-  if (!note || note.trashedAt) return;
+  const note = await getNote(noteId);
+  if (!note || note.sessionId || note.trashedAt) return;
   const warning = await syncLegacyDocument(note.document);
   if (warning) window.dispatchEvent(new CustomEvent("scribble-mirror-warning",{detail:warning}));
 }
@@ -153,7 +154,7 @@ function normalizeName(name: string): string {
 }
 
 function uniqueFolderName(name: string, parentId: string | null, exceptId?: string): Promise<boolean> {
-  return libraryDb.folders.toArray().then(folders => !folders.some(folder =>
+  return listFolders().then(folders => !folders.some(folder =>
     folder.parentId === parentId &&
     folder.id !== exceptId &&
     folder.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
@@ -161,7 +162,7 @@ function uniqueFolderName(name: string, parentId: string | null, exceptId?: stri
 }
 
 async function descendantFolderIds(folderId: string): Promise<Set<string>> {
-  const folders = await libraryDb.folders.toArray();
+  const folders = await listFolders();
   const descendants = new Set<string>();
   const pending = [folderId];
   while (pending.length) {
@@ -177,21 +178,43 @@ async function descendantFolderIds(folderId: string): Promise<Set<string>> {
 }
 
 export async function listNotes(): Promise<NoteRecord[]> {
-  return libraryDb.notes.toArray();
+  return libraryDb.notes.filter(isVisible).toArray();
 }
 
 export async function getNote(noteId: string): Promise<NoteRecord | undefined> {
-  return libraryDb.notes.get(noteId);
+  const note = await libraryDb.notes.get(noteId);
+  return note && isVisible(note) ? note : undefined;
 }
 
 export async function getPageElements(noteId: string, pageNumber = 1): Promise<CanvasElement[]> {
+  if (!await getNote(noteId)) return [];
   const page = await libraryDb.pages.where("[noteId+pageNumber]").equals([noteId, pageNumber]).first();
   return page?.elements ?? [];
 }
 
+async function canReadAsset(asset: AssetRecord) {
+  if (asset.sessionId && isVisible(asset)) return true;
+  const links = await libraryDb.assetLinks.where("assetId").equals(asset.id).toArray();
+  if (!links.length) return isVisible(asset);
+  const owners = await libraryDb.notes.bulkGet(links.map(link => link.ownerId));
+  return owners.some(owner => owner && isVisible(owner));
+}
+
 export async function getAssetBlob(mediaId: string): Promise<Blob | undefined> {
-  const asset=await libraryDb.assets.get(mediaId);
-  return asset?toBlob(asset):undefined;
+  const asset = await libraryDb.assets.get(mediaId);
+  if (asset && await canReadAsset(asset)) return toBlob(asset);
+}
+
+async function updateMediaLinks(document: NoteRecord["document"]) {
+  const ownerId = document.id;
+  const added = collectDocumentMedia(document);
+  const links = libraryDb.assetLinks.filter(link => link.ownerId === ownerId);
+  await links.filter(link => !added.delete(link.assetId)).delete();
+  for (const assetId of added) {
+    const asset = await libraryDb.assets.get(assetId);
+    if (asset && !await canReadAsset(asset)) throw new Error("Attachment unavailable in this session.");
+    await libraryDb.assetLinks.put({ ownerType: "note", ownerId, assetId });
+  }
 }
 
 export async function saveAssetBlob(blob: Blob): Promise<string> {
@@ -199,6 +222,7 @@ export async function saveAssetBlob(blob: Blob): Promise<string> {
   const id = crypto.randomUUID();
   await libraryDb.assets.add({
     id,
+    sessionId: getActiveSessionId(),
     blob:await forStorage(blob),
     mediaType: blob.type || "application/octet-stream",
     createdAt: Date.now(),
@@ -216,7 +240,7 @@ export async function savePageElements(
     throw new Error("The page number must be a positive integer.");
   }
   const validatedElements = elements.map(element => CanvasElementSchema.parse(element));
-  const note = await libraryDb.notes.get(noteId);
+  const note = await getNote(noteId);
   if (!note) throw new Error("The note no longer exists.");
   if (expected) {
     checkLegacyRevision(note);
@@ -274,6 +298,7 @@ export async function savePageElements(
     libraryDb.notes,
     libraryDb.pages,
     libraryDb.objects,
+    libraryDb.assets,
     libraryDb.assetLinks,
     async () => {
       const current = await libraryDb.notes.get(noteId);
@@ -284,20 +309,14 @@ export async function savePageElements(
       await libraryDb.pages.put(page);
       await libraryDb.objects.where("pageId").equals(pageId).delete();
       await libraryDb.objects.bulkPut(objects);
-      const mediaIds = collectDocumentMedia(updatedDocument);
-      await libraryDb.assetLinks.toCollection().filter(link =>
-        link.ownerType === "note" && link.ownerId === noteId && !mediaIds.has(link.assetId),
-      ).delete();
-      for (const assetId of mediaIds) {
-        await libraryDb.assetLinks.put({ ownerType: "note", ownerId: noteId, assetId });
-      }
+      await updateMediaLinks(updatedDocument);
     },
   );
-  return syncLegacyDocument(updatedDocument);
+  return note.sessionId ? null : syncLegacyDocument(updatedDocument);
 }
 
 export async function setPdfCurrentPage(noteId: string, pageNumber: number): Promise<string | null> {
-  const note = await libraryDb.notes.get(noteId);
+  const note = await getNote(noteId);
   if (!note?.document.pdf) throw new Error("This note does not contain a PDF.");
   if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > note.document.pdf.pageCount) {
     throw new Error("The requested PDF page is outside this document.");
@@ -311,7 +330,7 @@ export async function setPdfCurrentPage(noteId: string, pageNumber: number): Pro
     .equals([noteId, pageNumber]).first();
   const currentElements = currentPageRecord?.elements ?? note.document.elements;
   const nextElements = nextPageRecord?.elements ?? note.document.pdfPages?.[pageNumber] ?? [];
-  const updatedAt = Date.now();
+  const updatedAt = Math.max(Date.now(), note.updatedAt + 1);
   const updatedDocument = LegacyNoteSchema.parse({
     ...note.document,
     pdf: { ...note.document.pdf, currentPage: pageNumber },
@@ -351,12 +370,27 @@ export async function setPdfCurrentPage(noteId: string, pageNumber: number): Pro
 }
 
 export async function listFolders(): Promise<FolderRecord[]> {
-  return libraryDb.folders.toArray();
+  const folders = await libraryDb.folders.filter(isVisible).toArray();
+  const visible = new Set(folders.map(folder => folder.id));
+  // A permanent folder placed in a private folder stays reachable from other sessions.
+  for (const folder of folders) {
+    if (folder.parentId && !visible.has(folder.parentId)) folder.parentId = null;
+  }
+  return folders;
+}
+
+async function getFolder(id: string) {
+  const folder = await libraryDb.folders.get(id);
+  return folder && isVisible(folder) ? folder : undefined;
+}
+
+async function checkDestination(folderId: string | null) {
+  if (folderId && !await getFolder(folderId)) throw new Error("The destination folder no longer exists.");
 }
 
 export async function createFolder(name: string, parentId: string | null = null): Promise<FolderRecord> {
   const normalized = normalizeName(name);
-  if (parentId && !(await libraryDb.folders.get(parentId))) {
+  if (parentId && !(await getFolder(parentId))) {
     throw new Error("The parent folder no longer exists.");
   }
   if (!(await uniqueFolderName(normalized, parentId))) {
@@ -365,6 +399,7 @@ export async function createFolder(name: string, parentId: string | null = null)
   const now = Date.now();
   const folder: FolderRecord = {
     id: crypto.randomUUID(),
+    sessionId: getActiveSessionId(),
     name: normalized,
     parentId,
     createdAt: now,
@@ -376,7 +411,7 @@ export async function createFolder(name: string, parentId: string | null = null)
 
 export async function renameFolder(folderId: string, name: string): Promise<void> {
   const normalized = normalizeName(name);
-  const folder = await libraryDb.folders.get(folderId);
+  const folder = await getFolder(folderId);
   if (!folder) throw new Error("The folder no longer exists.");
   if (!(await uniqueFolderName(normalized, folder.parentId, folderId))) {
     throw new Error("A folder with that name already exists here.");
@@ -385,11 +420,9 @@ export async function renameFolder(folderId: string, name: string): Promise<void
 }
 
 export async function moveFolder(folderId: string, parentId: string | null): Promise<void> {
-  const folder = await libraryDb.folders.get(folderId);
+  const folder = await getFolder(folderId);
   if (!folder) throw new Error("The folder no longer exists.");
-  if (parentId && !(await libraryDb.folders.get(parentId))) {
-    throw new Error("The destination folder no longer exists.");
-  }
+  await checkDestination(parentId);
   const descendants = await descendantFolderIds(folderId);
   if (parentId === folderId || (parentId !== null && descendants.has(parentId))) {
     throw new Error("A folder cannot be moved inside itself or one of its descendants.");
@@ -401,7 +434,7 @@ export async function moveFolder(folderId: string, parentId: string | null): Pro
 }
 
 export async function deleteFolder(folderId: string): Promise<void> {
-  const folder = await libraryDb.folders.get(folderId);
+  const folder = await getFolder(folderId);
   if (!folder) return;
   const [hasChildren, hasNotes] = await Promise.all([
     libraryDb.folders.where("parentId").equals(folderId).count(),
@@ -416,7 +449,7 @@ export async function deleteFolder(folderId: string): Promise<void> {
 export async function createNote(title = "Untitled note", folderId: string | null = null,
   attachment?: {file:File; pageCount:number}): Promise<NoteRecord> {
   const normalized = normalizeName(title);
-  if (folderId && !(await libraryDb.folders.get(folderId))) {
+  if (folderId && !(await getFolder(folderId))) {
     throw new Error("The destination folder no longer exists.");
   }
   const now = Date.now();
@@ -436,7 +469,7 @@ export async function createNote(title = "Untitled note", folderId: string | nul
   });
   const record: NoteRecord = {
     id: document.id,
-    sessionId: activeSessionId,
+    sessionId: getActiveSessionId(),
     title: normalized,
     createdAt: now,
     updatedAt: now,
@@ -449,7 +482,7 @@ export async function createNote(title = "Untitled note", folderId: string | nul
   };
   await libraryDb.transaction("rw", libraryDb.notes, libraryDb.pages, libraryDb.assets, libraryDb.assetLinks, async () => {
     if(storedFile && mediaId){
-      await libraryDb.assets.add({id:mediaId,blob:storedFile,mediaType:"application/pdf",createdAt:now});
+      await libraryDb.assets.add({id:mediaId,sessionId:record.sessionId,blob:storedFile,mediaType:"application/pdf",createdAt:now});
       await libraryDb.assetLinks.add({ownerId:record.id,ownerType:"note",assetId:mediaId});
     }
     await libraryDb.notes.add(record);
@@ -467,113 +500,141 @@ export async function createNote(title = "Untitled note", folderId: string | nul
   return record;
 }
 
-export async function updateNoteMetadata(noteId: string, update: NoteMetadataUpdate): Promise<void> {
-  const note = await libraryDb.notes.get(noteId);
-  if (!note) throw new Error("The note no longer exists.");
-  checkLegacyRevision(note);
-  const title = update.title === undefined ? note.title : normalizeName(update.title);
-  const tags = update.tags === undefined
-    ? note.tags
-    : [...new Set(update.tags.map(tag => tag.trim()).filter(Boolean))];
-  if (tags.length > 30 || tags.some(tag => tag.length > 40)) {
-    throw new Error("Use up to 30 tags, each 40 characters or fewer.");
+// Read the current document in the same transaction as the metadata write.
+// A delayed rename or favorite change must not roll back a page edit.
+async function editNote(noteId: string, change: (note: NoteRecord) => void | Promise<void>) {
+  await libraryDb.transaction("rw", libraryDb.notes, libraryDb.folders, async () => {
+    const note = await getNote(noteId);
+    if (!note) throw new Error("The note no longer exists.");
+    checkLegacyRevision(note);
+    await change(note);
+    note.updatedAt = Math.max(Date.now(), note.updatedAt + 1);
+    note.sourceUpdatedAt = note.updatedAt;
+    note.document = LegacyNoteSchema.parse({
+      ...note.document,
+      title: note.title,
+      tags: note.tags,
+      folderId: note.folderId,
+      favorite: note.favorite,
+      trashedAt: note.trashedAt ?? undefined,
+      updatedAt: note.updatedAt,
+    });
+    if (note.trashedAt) removeLegacyCopy(noteId);
+    await libraryDb.notes.put(note);
+  });
+  await mirrorMetadata(noteId);
+}
+
+export function updateNoteMetadata(noteId: string, update: NoteMetadataUpdate) {
+  return editNote(noteId, note => {
+    if (update.title !== undefined) note.title = normalizeName(update.title);
+    if (update.tags !== undefined) {
+      const tags = [...new Set(update.tags.map(tag => tag.trim()).filter(Boolean))];
+      if (tags.length > 30 || tags.some(tag => tag.length > 40)) {
+        throw new Error("Use up to 30 tags, each 40 characters or fewer.");
+      }
+      note.tags = tags;
+    }
+  });
+}
+
+export function moveNote(noteId: string, folderId: string | null) {
+  return editNote(noteId, async note => {
+    await checkDestination(folderId);
+    note.folderId = folderId;
+  });
+}
+
+export function setFavorite(noteId: string, favorite: boolean) {
+  return editNote(noteId, note => { note.favorite = favorite; });
+}
+
+export function trashNote(noteId: string) {
+  return editNote(noteId, note => { note.trashedAt = Date.now(); });
+}
+
+export function restoreNote(noteId: string) {
+  return editNote(noteId, note => { note.trashedAt = null; });
+}
+
+async function deleteLegacyMedia(ids: Set<string>) {
+  const database = await openLegacyMediaDatabase();
+  try {
+    if (!database.objectStoreNames.contains(LEGACY_MEDIA_STORE)) return;
+    await new Promise<void>((resolve, reject) => {
+      const tx = database.transaction(LEGACY_MEDIA_STORE, "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error("Could not delete old media."));
+      const store = tx.objectStore(LEGACY_MEDIA_STORE);
+      for (const id of ids) store.delete(id);
+    });
+  } finally {
+    database.close();
   }
-  const now = Date.now();
-  const document = LegacyNoteSchema.parse({
-    ...note.document,
-    title,
-    tags,
-    updatedAt: now,
-  });
-  await libraryDb.notes.update(noteId, {
-    title,
-    tags,
-    updatedAt: now,
-    sourceUpdatedAt: now,
-    document,
-  });
-  await mirrorMetadata(noteId);
 }
 
-export async function moveNote(noteId: string, folderId: string | null): Promise<void> {
-  const note = await libraryDb.notes.get(noteId);
-  if (!note) throw new Error("The note no longer exists.");
-  if (folderId && !(await libraryDb.folders.get(folderId))) {
-    throw new Error("The destination folder no longer exists.");
-  }
-  checkLegacyRevision(note);
-  await libraryDb.notes.update(noteId, {
-    folderId,
-    updatedAt: Date.now(),
-    document: { ...note.document, folderId },
-  });
-  await mirrorMetadata(noteId);
-}
-
-export async function setFavorite(noteId: string, favorite: boolean): Promise<void> {
-  const note = await libraryDb.notes.get(noteId);
-  if (!note) throw new Error("The note no longer exists.");
-  checkLegacyRevision(note);
-  await libraryDb.notes.update(noteId, {
-    favorite,
-    document: { ...note.document, favorite },
-  });
-  await mirrorMetadata(noteId);
-}
-
-export async function trashNote(noteId: string): Promise<void> {
-  const note = await libraryDb.notes.get(noteId);
-  if (!note) throw new Error("The note no longer exists.");
-  checkLegacyRevision(note);
-  const trashedAt = Date.now();
-  removeLegacyCopy(noteId);
-  await libraryDb.notes.update(noteId, {
-    trashedAt,
-    updatedAt: trashedAt,
-    document: { ...note.document, trashedAt, updatedAt: trashedAt },
+async function eraseRecords(scope: { noteId: string } | { sessionId: string }) {
+  const db = libraryDb;
+  await db.transaction("rw", [db.notes, db.pages, db.objects, db.assetLinks, db.meta,
+    db.folders, db.assets, db.snapshots], async () => {
+    const notes = "sessionId" in scope
+      ? await db.notes.where("sessionId").equals(scope.sessionId).toArray()
+      : [await getNote(scope.noteId)].filter((note): note is NoteRecord => !!note);
+    const ids = new Set(notes.map(note => note.id));
+    const media = new Set(notes.flatMap(note => [...collectDocumentMedia(note.document)]));
+    for (const note of notes) {
+      const mirrored = removeLegacyCopy(note.id);
+      if (mirrored || !note.sessionId) {
+        await db.meta.put({ key: "deleted:" + note.id, value: Date.now() });
+      }
+    }
+    if (ids.size) {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith("scribble-view:") && ids.has(key.split(":")[1])) localStorage.removeItem(key);
+      }
+      await db.notes.bulkDelete([...ids]);
+      await db.pages.where("noteId").anyOf([...ids]).delete();
+      await db.objects.where("noteId").anyOf([...ids]).delete();
+      await db.snapshots.where("noteId").anyOf([...ids]).delete();
+      await db.assetLinks.filter(link => ids.has(link.ownerId)).delete();
+    }
+    if ("sessionId" in scope) {
+      await db.snapshots.filter(snapshot => snapshot.sessionId === scope.sessionId).delete();
+      // Include cancelled uploads and media later erased from the canvas.
+      const uploads = await db.assets.where("sessionId").equals(scope.sessionId).primaryKeys();
+      for (const id of uploads) media.add(id);
+      const folders = await db.folders.where("sessionId").equals(scope.sessionId).primaryKeys();
+      if (folders.length) {
+        // Older items retain their lifetime when moved into a temporary folder.
+        await db.notes.where("folderId").anyOf(folders).modify(note => {
+          note.folderId = note.document.folderId = null;
+        });
+        await db.folders.where("parentId").anyOf(folders).modify({ parentId: null });
+        await db.folders.bulkDelete(folders);
+      }
+    }
+    if (!media.size) return;
+    await db.assetLinks.where("assetId").anyOf([...media]).each(link => { media.delete(link.assetId); });
+    if (media.size) {
+      await db.assets.bulkDelete([...media]);
+      // Older versions copied attachments to a second IndexedDB database.
+      await Dexie.waitFor(deleteLegacyMedia(media));
+    }
   });
 }
 
-export async function restoreNote(noteId: string): Promise<void> {
-  const note = await libraryDb.notes.get(noteId);
-  if (!note) throw new Error("The note no longer exists.");
-  const updatedAt = Date.now();
-  const document = { ...note.document, updatedAt };
-  delete document.trashedAt;
-  await libraryDb.notes.update(noteId, {
-    trashedAt: null,
-    sourceUpdatedAt: updatedAt,
-    updatedAt,
-    document,
-  });
-  await mirrorMetadata(noteId);
+export function permanentlyDeleteNote(noteId: string) {
+  return eraseRecords({ noteId });
 }
 
-export async function permanentlyDeleteNote(noteId: string): Promise<void> {
-  await libraryDb.transaction(
-    "rw",
-    libraryDb.notes,
-    libraryDb.pages,
-    libraryDb.objects,
-    libraryDb.assetLinks,
-    libraryDb.meta,
-    async () => {
-      removeLegacyCopy(noteId);
-      await libraryDb.meta.put({ key: "deleted:" + noteId, value: Date.now() });
-      await libraryDb.notes.delete(noteId);
-      await libraryDb.pages.where("noteId").equals(noteId).delete();
-      await libraryDb.objects.where("noteId").equals(noteId).delete();
-      await libraryDb.assetLinks.toCollection().filter(link =>
-        link.ownerType === "note" && link.ownerId === noteId,
-      ).delete();
-    },
-  );
+export function removeExpiredSessionNotes(now = Date.now()) {
+  return expireSessions(now, sessionId => eraseRecords({ sessionId }));
 }
 
 
 export async function changeSheet(id: string, action: string,expected?:number) {
-  const document = await libraryDb.transaction("rw", libraryDb.notes, libraryDb.pages, libraryDb.objects,libraryDb.assetLinks, async () => {
-    const note = await libraryDb.notes.get(id);
+  const document = await libraryDb.transaction("rw", libraryDb.notes, libraryDb.pages, libraryDb.objects, libraryDb.assets, libraryDb.assetLinks, async () => {
+    const note = await getNote(id);
     if(expected && note?.updatedAt!==expected)throw Error("This note has changed. Reopen the page.");
     if (!note || note.document.pdf || note.trashedAt) throw new Error("Note unavailable.");
     checkLegacyRevision(note);
@@ -622,7 +683,7 @@ export async function changeSheet(id: string, action: string,expected?:number) {
       sheets[i].paper = action;
     } else throw new Error("Unknown page action.");
     if (!sheets[i]) throw new Error("Page unavailable.");
-    const updatedAt = Date.now();
+    const updatedAt = Math.max(Date.now(), note.updatedAt + 1);
     const document = LegacyNoteSchema.parse({ ...doc,mode:sheets[i].format==="infinite"?"infinite":"a4", sheets, sheetNumber: i + 1, elements: sheets[i].elements, updatedAt });
     const record = { ...note, document, updatedAt, sourceUpdatedAt: updatedAt };
     const { pages, objects } = pageProjections(record);
@@ -631,8 +692,7 @@ export async function changeSheet(id: string, action: string,expected?:number) {
     await libraryDb.objects.where("noteId").equals(id).delete();
     await libraryDb.pages.bulkPut(pages);
     await libraryDb.objects.bulkPut(objects);
-    await libraryDb.assetLinks.toCollection().filter(l=>l.ownerType==="note"&&l.ownerId===id).delete();
-    for(const assetId of collectDocumentMedia(document))await libraryDb.assetLinks.put({ownerType:"note",ownerId:id,assetId});
+    await updateMediaLinks(document);
     return document;
   });
   const warning = await syncLegacyDocument(document);

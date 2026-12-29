@@ -86,6 +86,9 @@ const textSchema = z.object({
   x: finite,
   y: finite,
   text: z.string(),
+  textStyle: z.enum(["plain","heading","bullet","numbered","checklist"]).optional(),
+  checkedLines: z.array(z.number().int().nonnegative()).optional(),
+  noteLink: z.object({id:z.string(),page:z.number().int().positive(),uid:z.string().optional()}).optional(),
   ...style,
 }).passthrough();
 
@@ -210,6 +213,7 @@ export interface NoteRecord {
 
 export interface FolderRecord {
   id: string;
+  sessionId?: string;
   name: string;
   parentId: string | null;
   createdAt: number;
@@ -237,6 +241,7 @@ export interface ObjectRecord {
 
 export interface AssetRecord {
   id: string;
+  sessionId?: string;
   blob: Blob | ArrayBuffer;
   mediaType: string;
   createdAt: number;
@@ -254,6 +259,9 @@ export interface KeyedRecord {
 }
 
 export interface SnapshotRecord {
+  sessionId?: string;
+  name?: string;
+  bundle?: string;
   id: string;
   createdAt: number;
   noteId: string;

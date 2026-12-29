@@ -1,3 +1,4 @@
+import {PDFDocument} from "pdf-lib";
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
@@ -54,8 +55,24 @@ async function savedElementCount(page: import("@playwright/test").Page): Promise
   return (await savedElements(page)).length;
 }
 
+// Start library fixtures on the sole public URL, with the same history state as Open library.
+async function startLibrary(page: import("@playwright/test").Page) {
+  await page.addInitScript(() => history.replaceState({scribbleLibrary:true}, ""));
+  await page.goto("/");
+  await expect(page.locator(".save-indicator")).toContainText(/saved/i);
+}
+
+async function seedPermanentNote(page: import("@playwright/test").Page) {
+  await page.addInitScript(() => {
+    if (localStorage.getItem("scribble-workspace-v1") !== null) return;
+    localStorage.setItem("scribble-workspace-v1", JSON.stringify([{
+      id:"original", title:"Original", mode:"infinite", createdAt:100, updatedAt:200, elements:[]
+    }]));
+  });
+}
+
 test("shows the notebook library", async ({ page }) => {
-  await page.goto("/?library");
+  await startLibrary(page);
 
   await expect(
     page.getByRole("link", { name: "Scribble home" }),
@@ -65,7 +82,7 @@ test("shows the notebook library", async ({ page }) => {
 });
 
 test("opens the canvas and persists drawing, undo, redo, zoom, and reload", async ({ page }) => {
-  await page.goto("/?library");
+  await startLibrary(page);
   await page.getByRole("button", { name: "Create your first note" }).click();
   await page.getByRole("button", { name: "Open canvas: Note 1" }).click();
 
@@ -97,7 +114,7 @@ test("opens the canvas and persists drawing, undo, redo, zoom, and reload", asyn
 });
 
 test("moves a selected stroke, erases only the hit stroke, pans, and cancels a draft", async ({ page }) => {
-  await page.goto("/?library");
+  await startLibrary(page);
   await page.getByRole("button", { name: "Create your first note" }).click();
   await page.getByRole("button", { name: "Open canvas: Note 1" }).click();
   const canvas = page.locator("canvas[aria-label='Editable note canvas']");
@@ -149,7 +166,7 @@ test("moves a selected stroke, erases only the hit stroke, pans, and cancels a d
 });
 
 test("creates editable shapes, images, formulas, and restricted graphs", async ({ page }) => {
-  await page.goto("/?library");
+  await startLibrary(page);
   await page.getByRole("button", { name: "Create your first note" }).click();
   await page.getByRole("button", { name: "Open canvas: Note 1" }).click();
   const canvas = page.locator("canvas[aria-label='Editable note canvas']");
@@ -231,7 +248,7 @@ test("creates editable shapes, images, formulas, and restricted graphs", async (
 });
 
 test("renders PDF backgrounds and saves annotations independently per page", async ({ page }) => {
-  await page.goto("/?library");
+  await startLibrary(page);
   await page.getByRole("button", { name: "Create your first note" }).click();
   await page.evaluate(async pdfBytes => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -336,12 +353,18 @@ test("renders PDF backgrounds and saves annotations independently per page", asy
   expect(pdfPath).not.toBeNull();
   if (!pdfPath) return;
   const pdfText = (await readFile(pdfPath)).toString("latin1");
-  expect(pdfText.startsWith("%PDF-1.4")).toBe(true);
-  expect(pdfText).toContain("/Count 2");
+  expect(pdfText.startsWith("%PDF-")).toBe(true);
+  expect((await PDFDocument.load(await readFile(pdfPath))).getPageCount()).toBe(2);
+  await page.locator("#workspace-pdf").setInputFiles({name:"exported-source.pdf",mimeType:"application/pdf",buffer:await readFile(pdfPath)});
+  await expect(page.locator(".document-title")).toContainText("exported-source");
+  await page.getByRole("button",{name:"Page settings",exact:true}).click();
+  await page.getByLabel("Search PDF").fill("Page Two");
+  await page.getByRole("button",{name:"Find next",exact:true}).click();
+  await expect(page.getByText("Page 2 / 2",{exact:true})).toBeVisible();
 });
 
 test("creates a nested folder and a searchable note that survives reload", async ({ page }) => {
-  await page.goto("/?library");
+  await startLibrary(page);
   await page.getByRole("button", { name: "Create folder" }).click();
   await page.getByLabel("Folder name").fill("Engineering");
   await page.getByRole("button", { name: "Save" }).click();
@@ -363,7 +386,7 @@ test("creates a nested folder and a searchable note that survives reload", async
 });
 
 test("migrates legacy note metadata and a referenced image without removing the original", async ({ page }) => {
-  await page.goto("/?library");
+  await startLibrary(page);
   const sourceNote = {
     id: "legacy-e2e-note",
     title: "Legacy drawing",
@@ -490,8 +513,8 @@ test("migrates legacy note metadata and a referenced image without removing the 
 });
 
 test("renames, restores and permanently removes mirrored notes", async ({ page }) => {
-  await page.goto("/?library");
-  await page.getByText("Create your first note").click();
+  await seedPermanentNote(page);
+  await startLibrary(page);
   await page.locator('input[maxlength="60"]').fill("Renamed QA");
   await page.getByText("Save details").click();
   const titles = () => page.evaluate(() => JSON.parse(localStorage.getItem("scribble-workspace-v1") ?? "[]")
@@ -510,7 +533,7 @@ test("renames, restores and permanently removes mirrored notes", async ({ page }
 });
 
 test("edits a graph in place and reorders independent pages", async ({ page }) => {
-  await page.goto("/?library");
+  await startLibrary(page);
   const click = (name: string) => page.getByRole("button", {name, exact: true}).click();
   await click("Create your first note");
   await click("Open canvas: Note 1");
@@ -539,7 +562,7 @@ test("edits a graph in place and reorders independent pages", async ({ page }) =
 });
 
 test("restores a library with folders, multiple pages and an image in a clean profile", async ({page,browser}) => {
-  await page.goto("/?library");
+  await startLibrary(page);
   const click = (name: string) => page.getByRole("button", {name, exact:true}).click();
   await click("Create folder");
   await page.getByLabel("Folder name").fill("Mechanics");
@@ -563,7 +586,7 @@ test("restores a library with folders, multiple pages and an image in a clean pr
   const backup = await wait;
   const fresh = await browser.newPage();
   try {
-    await fresh.goto(page.url());
+    await startLibrary(fresh);
     fresh.on("dialog",dialog => dialog.accept());
     await fresh.locator("#library-file").setInputFiles({name:"restored.anote",mimeType:"application/json",buffer:await readFile(await backup.path())});
     await expect(fresh.getByRole("button",{name:"Mechanics",exact:true})).toBeVisible();
@@ -582,7 +605,7 @@ test("restores a library with folders, multiple pages and an image in a clean pr
 });
 
 test("calibrates a ruler and edits endpoints", async ({page}) => {
-  await page.goto("/?library");
+  await startLibrary(page);
   const click = (name: string) => page.getByRole("button",{name,exact:true}).click();
   await click("Create your first note");
   await click("Open canvas: Note 1");
@@ -602,7 +625,7 @@ test("calibrates a ruler and edits endpoints", async ({page}) => {
 });
 
 async function drawingBoard(page: import("@playwright/test").Page) {
-  await page.goto("/?library");
+  await startLibrary(page);
   const click=(name:string)=>page.getByRole("button",{name,exact:true}).click();
   await click("Create your first note");
   await click("Open canvas: Note 1");
@@ -663,7 +686,7 @@ test("trims intersecting lines, snaps and cuts a stroke",async({page})=>{
 });
 
 test("opens a PDF directly in workspace and exports an annotated page",async({page})=>{
-  await page.goto("/?library");
+  await startLibrary(page);
   await page.locator("#workspace-pdf").setInputFiles({name:"modern.pdf",mimeType:"application/pdf",buffer:Buffer.from(createTwoPagePdf())});
   await expect(page.getByText("Page 1 / 2")).toBeVisible();
   await page.getByLabel("Next PDF page").click();
@@ -695,7 +718,7 @@ test("uses A4, dark mode, pen presets and legacy JSON round trip",async({page,br
   const path=await (await download).path();
   const fresh=await browser.newPage();
   try{
-    await fresh.goto(page.url());
+    await startLibrary(fresh);
     fresh.on("dialog",d=>d.accept());
     await fresh.locator("#library-file").setInputFiles(path);
     await expect.poll(()=>savedElements(fresh)).toMatchObject([{width:8}]);
@@ -730,7 +753,7 @@ test("writes and reopens JSON through a sandbox directory handle",async({page})=
   await page.addInitScript(()=>{
     Object.defineProperty(window,"showDirectoryPicker",{value:()=>navigator.storage.getDirectory()});
   });
-  await page.goto("/?library");
+  await startLibrary(page);
   await page.getByText("Create your first note").click();
   await expect(page.locator(".note-card")).toHaveCount(1);
   await page.locator(".file-actions summary").click();
@@ -802,6 +825,7 @@ test("Scribble opens one quick note, restores page and view, and keeps toolbars 
 });
 
 test("a stale workspace cannot overwrite a second tab and retry keeps local ink",async({page,context})=>{
+  await seedPermanentNote(page);
   await page.goto("/");
   const board=page.getByLabel("Editable note canvas");
   await expect(board).toBeVisible();
@@ -820,7 +844,8 @@ test("a stale workspace cannot overwrite a second tab and retry keeps local ink"
   await other.close();
 });
 
-test("localStorage quota leaves IndexedDB usable and warns about the classic copy",async({page})=>{
+test("localStorage quota leaves IndexedDB usable and warns about the permanent copy",async({page})=>{
+  await seedPermanentNote(page);
   await page.addInitScript(()=>{
     const original=Storage.prototype.setItem;
     Storage.prototype.setItem=function(key,value){
@@ -829,6 +854,8 @@ test("localStorage quota leaves IndexedDB usable and warns about the classic cop
     };
   });
   await page.goto("/");
+  page.once("dialog", dialog => dialog.accept("Updated title"));
+  await page.getByTitle("Rename note").click();
   await expect(page.locator(".mirror-alert")).toContainText(/quota/i);
   await page.getByText("Dismiss").click();
   await page.getByLabel("Editable note canvas").click({position:{x:80,y:80}});
@@ -844,7 +871,7 @@ test("corrupt restore cannot alter existing notes and trash survives an archive"
   await page.goto("/");
   await page.getByLabel("Editable note canvas").click({position:{x:85,y:85}});
   await expect.poll(()=>savedElementCount(page)).toBe(1);
-  await page.goto("/?library");
+  await page.getByRole("button",{name:"Open library"}).click();
   await expect(page.locator(".note-card")).toHaveCount(1);
   const original=await savedElements(page);
   await page.locator("#library-file").setInputFiles({name:"broken.anote",mimeType:"application/json",buffer:Buffer.from("{broken")});
@@ -859,7 +886,7 @@ test("corrupt restore cannot alter existing notes and trash survives an archive"
   const clean=await browser.newPage();
   try{
     clean.on("dialog",dialog=>dialog.accept());
-    await clean.goto(page.url());
+    await startLibrary(clean);
     await expect(clean.getByText("Create your first note")).toBeVisible();
     await clean.locator("#library-file").setInputFiles(await file.path());
     await expect.poll(()=>savedElements(clean)).toEqual(original);
@@ -1201,6 +1228,10 @@ test("Release online install, offline reload, PDF search, annotation and downloa
  await page.goto("/");
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
  await context.setOffline(true);await page.reload();
+ await page.getByRole("button",{name:"Formula",exact:true}).click();
+ await page.getByLabel("LaTeX").fill(String.raw`\mathds{R}+\mathbbm{1}+\ce{H2O}`);
+ await expect(page.getByAltText("Formula preview")).toBeVisible();
+ await page.getByRole("button",{name:"Cancel",exact:true}).click();
  await page.locator("#workspace-pdf").setInputFiles({name:"offline.pdf",mimeType:"application/pdf",buffer:Buffer.from(createTwoPagePdf())});
  await expect(page.getByText("Page 1 / 2")).toBeVisible();
  const click=(name:string)=>page.getByRole("button",{name,exact:true}).click();
@@ -1286,7 +1317,7 @@ test("Release interrupted backup keeps the original file",async({page})=>{
    })};
    Object.defineProperty(window,"showDirectoryPicker",{value:async()=>({getFileHandle:async()=>file})});
  });
- await page.goto("/?library");
+ await startLibrary(page);
  await page.getByText("Create your first note").click();
  await page.locator(".file-actions summary").click();page.once("dialog",d=>d.accept());
  await page.getByText("Save to folder").click();
@@ -1321,8 +1352,186 @@ test("Release live stroke is visible before commit and removed by Escape",async(
  await page.mouse.move(b.x+40,b.y+100);await page.mouse.down();
  await page.mouse.move(b.x+250,b.y+100,{steps:12});
  await expect(overlay).toBeVisible();
- await expect.poll(()=>overlay.evaluate(el=>(el as HTMLCanvasElement).getContext("2d")!.getImageData(150,100,1,1).data[3])).toBeGreaterThan(100);
+ await expect.poll(()=>overlay.evaluate(el=>{
+   const canvas = el as HTMLCanvasElement;
+   const x = Math.round(150 * canvas.width / canvas.clientWidth);
+   const y = Math.round(100 * canvas.height / canvas.clientHeight);
+   return canvas.getContext("2d")!.getImageData(x,y,1,1).data[3];
+ })).toBeGreaterThan(100);
  await page.keyboard.press("Escape");await page.mouse.up();
  await expect(overlay).toBeHidden();
  expect(await savedElementCount(page)).toBe(0);
+});
+
+test("Regression: root only, Library keeps the current tab session", async ({ page, request }) => {
+  for (const path of ["/classic", "/workspace.html"]) {
+    expect((await request.get(path, { headers: { Accept: "text/html" } })).status()).toBe(404);
+  }
+  await page.goto("/");
+  const id = await page.getByLabel("Editable note canvas").evaluate(() => sessionStorage.getItem("scribble-session-id"));
+  await page.getByRole("button", { name: "Open library" }).click();
+  await expect(page.getByLabel("Notebook library")).toBeVisible();
+  expect(new URL(page.url()).search).toBe("");
+  await page.getByRole("link", {name:"Scribble home"}).click();
+  await expect(page.getByLabel("Editable note canvas")).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("scribble-session-id"))).toBe(id);
+});
+
+test("Regression: temporary notes and backups are isolated, locked tabs survive cleanup", async ({ page, context }) => {
+  await page.goto("/");
+  const canvas = page.getByLabel("Editable note canvas");
+  await canvas.click({position:{x:110,y:120}});
+  await expect.poll(() => savedElementCount(page)).toBe(1);
+  const key = await page.evaluate(() => "scribble-session:" + sessionStorage.getItem("scribble-session-id"));
+  await page.reload();
+  await expect(canvas).toBeVisible();
+  expect(await page.evaluate(k => Number(localStorage.getItem(k)),key)).toBeGreaterThan(0);
+
+  const second = await context.newPage();
+  await second.goto(page.url());
+  await expect(second.getByLabel("Editable note canvas")).toBeVisible();
+  await expect(second.locator(".file-row")).toHaveCount(1);
+  const backup = second.waitForEvent("download");
+  await second.getByRole("button", {name:"Backup",exact:true}).click();
+  const doc = JSON.parse(await readFile(await (await backup).path(), "utf8"));
+  expect(doc.notes).toHaveLength(1);
+  expect(doc.notes[0].elements).toEqual([]);
+
+  const age = async () => second.evaluate(k => localStorage.setItem(k, String(301_000-Date.now())), key);
+  const count = () => second.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>(resolve => {
+      const open = indexedDB.open("engineering-academic-note");
+      open.onsuccess = () => resolve(open.result);
+    });
+    const request = db.transaction("notes").objectStore("notes").count();
+    db.close();
+    return new Promise<number>(resolve => { request.onsuccess = () => resolve(request.result); });
+  });
+  if (await second.evaluate(() => Boolean(navigator.locks))) {
+    await age();
+    await second.reload();
+    await expect(second.getByLabel("Editable note canvas")).toBeVisible();
+    expect(await count()).toBe(2);
+    await page.reload();
+    await expect(canvas).toBeVisible();
+    expect(await page.evaluate(() => "scribble-session:" + sessionStorage.getItem("scribble-session-id"))).toBe(key);
+  }
+  await page.close();
+  await age();
+  await second.reload();
+  await expect(second.getByLabel("Editable note canvas")).toBeVisible();
+  await expect.poll(count).toBe(1);
+  expect(await second.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+});
+
+test("Regression: scientific keypad, modes, derivative and integral", async ({page}) => {
+  await page.goto("/");
+  await page.getByRole("button",{name:"Calculator",exact:true}).click();
+  const panel = page.getByRole("form",{name:"Calculator panel"});
+  const solve = async (keys:string[], answer:string) => {
+    for (const name of keys) await panel.getByRole("button",{name,exact:true}).click();
+    await expect(panel.locator("output")).toHaveText(answer);
+  };
+  await solve(["2","+","3","="],"5");
+  await solve(["5","n!","="],"120");
+  await solve(["1","5","=","HEX"],"F");
+  await solve(["BIN"],"1111");
+  await solve(["OCT"],"17");
+  await solve(["DEC","C","1","a/b","4","=","S⇔D"],"1/4");
+  await solve(["C","∫","x","^","2",",","0",",","3",")","="],"9");
+  await solve(["C","d/dx","x","^","2",",","3",")","="],"6");
+  await solve(["C","Σ","x",",","1",",","5",")","="],"15");
+});
+
+test("Regression: an exported note omits deleted pages and BMP attachments round-trip", async ({page}) => {
+  const {click}=await drawingBoard(page);
+  const bmp = Buffer.from("Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AA==","base64");
+  await page.getByLabel("Choose image to insert").setInputFiles({name:"sample.bmp",mimeType:"image/bmp",buffer:bmp});
+  await expect.poll(()=>savedElementCount(page)).toBe(1);
+  const exportNote = async () => {
+    const file=page.waitForEvent("download");
+    await click("Export");await click("Export this note");
+    return readFile(await (await file).path());
+  };
+  const original=await exportNote();
+  expect(JSON.parse(original.toString()).media[0].data).toContain("data:image/png");
+  await click("Add page");
+  await expect(page.getByText("Page 2 / 2")).toBeVisible();
+  await click("Page settings");await click("Open page 1");
+  await expect(page.getByText("Page 1 / 2")).toBeVisible();
+  await click("Page settings");page.once("dialog",d=>d.accept());await click("Delete page");
+  await expect(page.getByText("Page 1 / 1")).toBeVisible();
+  const share = JSON.parse((await exportNote()).toString());
+  expect(share.notes[0].removedPage).toBeUndefined();
+  expect(share.media).toEqual([]);
+  page.once("dialog",d=>d.accept());
+  await page.locator("#restore-file").setInputFiles({name:"saved.anote",mimeType:"application/json",buffer:original});
+  await expect(page.locator(".file-row")).toHaveCount(2);
+});
+
+test("Regression: folder sync pauses only after the last change is written", async ({page}) => {
+  await page.addInitScript(()=>Object.defineProperty(window,"showDirectoryPicker",{value:()=>navigator.storage.getDirectory()}));
+  await page.goto("/");
+  await page.getByText("Sync library to folder").click();
+  const status = page.locator(".sync-control small");
+  await expect(status).toContainText("Saved");
+  const filename = (await status.innerText()).split(" · ")[1];
+  await page.getByRole("button",{name:"Open library"}).click();
+  await page.getByRole("link",{name:"Scribble home"}).click();
+  await page.getByLabel("Editable note canvas").click();
+  await page.getByRole("button",{name:"Stop folder sync"}).click();
+  await expect(status).toContainText("Sync stopped");
+  const count = await page.evaluate(async name => {
+    const dir = await navigator.storage.getDirectory();
+    const file = await (await dir.getFileHandle(name)).getFile();
+    return JSON.parse(await file.text()).notes[0].elements.length;
+  }, filename);
+  expect(count).toBe(1);
+});
+
+test("Regression: formula loader retries without interrupting notes", async ({ browser, baseURL }) => {
+  const page = await browser.newPage({baseURL,serviceWorkers:"block"});
+  try {
+    let requests=0;
+    await page.route("**/vendor/mathjax/tex-svg.js",route=> ++requests===1 ? route.abort() : route.continue());
+    await page.goto("/");
+    await expect(page.getByLabel("Editable note canvas")).toBeVisible();
+    expect(requests).toBe(0);
+    await page.getByRole("button",{name:"Formula",exact:true}).click();
+    await page.getByLabel("LaTeX").fill("x");
+    await expect.poll(()=>requests).toBe(1);
+    await page.getByLabel("LaTeX").fill("x^2");
+    await expect(page.getByAltText("Formula preview")).toBeVisible();
+    expect(requests).toBe(2);
+  } finally { await page.close(); }
+});
+
+test("Regression: dark paper exports light ink and a readable formula", async ({page}) => {
+  const {click,drag}=await drawingBoard(page);
+  await click("Page settings");
+  await page.getByLabel("Page size",{exact:true}).selectOption("a4");
+  await page.getByRole("combobox",{name:"Background",exact:true}).selectOption("dark");
+  await click("Apply layout");
+  await expect(page.getByLabel("Canvas mode")).toHaveValue("a4");
+  await page.keyboard.press("Escape");
+  await click("Pen");
+  await drag([80,110],[220,110]);
+  await expect.poll(()=>savedElementCount(page)).toBe(1);
+  await click("Formula");
+  await page.getByLabel("LaTeX").fill("x^2+1");
+  await click("Render formula");
+  await expect.poll(()=>savedElementCount(page)).toBe(2);
+  const download=page.waitForEvent("download");
+  await click("Export"); await click("Export PNG");
+  const base64=(await readFile(await (await download).path())).toString("base64");
+  const pixels=await page.evaluate(async data=>{
+    const img=new Image();img.src="data:image/png;base64,"+data;await img.decode();
+    const canvas=document.createElement("canvas");canvas.width=img.width;canvas.height=img.height;
+    const ctx=canvas.getContext("2d")!;ctx.drawImage(img,0,0);
+    const light=(y:number,h:number)=>ctx.getImageData(0,y,img.width,h).data.filter((v,i)=>i%4===0&&v>160).length;
+    return {bg:ctx.getImageData(0,0,1,1).data[0], ink:light(90,40),formula:light(140,img.height-140)};
+  },base64);
+  expect(pixels.bg).toBeLessThan(50);
+  expect(pixels.ink).toBeGreaterThan(30);
+  expect(pixels.formula).toBeGreaterThan(30);
 });

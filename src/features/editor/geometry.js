@@ -1,3 +1,5 @@
+import { textLayout } from "./text-layout";
+
 function getPolygonVertices(element) {
   return Array.from({ length: element.sides }, (_, index) => {
     const angle = element.rotation + Math.PI * 2 * index / element.sides;
@@ -16,12 +18,8 @@ function getBaseElementBounds(element) {
     return { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
   }
   if (element.type === "text") {
-    const ctx = globalThis.document.createElement("canvas").getContext("2d");
-    ctx.save();
-    ctx.font = "18px Inter, system-ui, sans-serif";
-    const width = Math.max(...element.text.split("\n").map(line => ctx.measureText(line).width));
-    ctx.restore();
-    return { x: element.x, y: element.y, width, height: element.text.split("\n").length * 25 };
+    const {width, height} = textLayout(element);
+    return {x: element.x, y: element.y, width, height};
   }
   if (["image", "formula", "graph"].includes(element.type)) {
     return { x: element.x, y: element.y, width: element.width, height: element.height };
@@ -101,52 +99,12 @@ function transformPoint(point, matrix, center) {
   };
 }
 
-function bakeElementTransform(element) {
-  if (!element.transform) return;
-  const matrix = element.transform;
+function bakeStrokeTransform(element) {
+  if (element.type !== "stroke" || !element.transform) return;
   const center = elementCenter(element);
-  const apply = point => transformPoint(point, matrix, center);
-  if (element.type === "stroke") {
-    element.points = element.points.map(apply);
-  } else if (["line", "arrow", "ruler", "rect", "ellipse", "circle",
-    "dimension-length", "dimension-radius"].includes(element.type)) {
-    const start = apply({ x: element.x1, y: element.y1 });
-    const end = apply({ x: element.x2, y: element.y2 });
-    element.x1 = start.x;
-    element.y1 = start.y;
-    element.x2 = end.x;
-    element.y2 = end.y;
-  } else if (element.type === "polygon") {
-    const vertices = getPolygonVertices(element).map(apply);
-    const origin = apply({ x: element.x, y: element.y });
-    element.x = origin.x;
-    element.y = origin.y;
-    element.radius = Math.hypot(vertices[0].x - origin.x, vertices[0].y - origin.y);
-    element.rotation = Math.atan2(vertices[0].y - origin.y, vertices[0].x - origin.x);
-  } else if (element.type === "angle") {
-    const origin = apply({ x: element.x, y: element.y });
-    const ray = apply({
-      x: element.x + Math.cos(element.angle) * element.radius,
-      y: element.y + Math.sin(element.angle) * element.radius
-    });
-    element.x = origin.x;
-    element.y = origin.y;
-    element.radius = Math.hypot(ray.x - origin.x, ray.y - origin.y);
-    element.angle = Math.atan2(ray.y - origin.y, ray.x - origin.x);
-  } else if (element.type === "dimension-angle") {
-    const origin = apply({ x: element.x, y: element.y });
-    const rays = [element.ray1Angle, element.ray2Angle].map(angle => apply({
-      x: element.x + Math.cos(angle) * element.radius,
-      y: element.y + Math.sin(angle) * element.radius
-    }));
-    element.x = origin.x;
-    element.y = origin.y;
-    element.radius = Math.hypot(rays[0].x - origin.x, rays[0].y - origin.y);
-    const angles = rays.map(ray => Math.atan2(ray.y - origin.y, ray.x - origin.x));
-    [element.ray1Angle, element.ray2Angle] = matrix[0] * matrix[3] - matrix[1] * matrix[2] < 0
-      ? [angles[1], angles[0]]
-      : angles;
-  }
+  element.points = element.points.map(point => ({
+    ...point, ...transformPoint(point, element.transform, center)
+  }));
   delete element.transform;
 }
 
@@ -237,6 +195,13 @@ function moveElement(element, dx, dy) {
 }
 
 function getEditableNodes(element) {
+  const nodes = localNodes(element);
+  if (!element.transform || !nodes.length) return nodes;
+  const center = elementCenter(element);
+  return nodes.map(({id, point}) => ({id, point: transformPoint(point, element.transform, center)}));
+}
+
+function localNodes(element) {
   if (element.type === "stroke") {
     return element.points.map((point, index) => ({ id: `point-${index}`, point }));
   }
@@ -272,7 +237,16 @@ function getEditableNodes(element) {
 }
 
 function moveEditableNode(element, nodeId, point) {
-  bakeElementTransform(element);
+  if (!element.transform) return moveLocalNode(element, nodeId, point);
+  const previous = elementCenter(element);
+  moveLocalNode(element, nodeId, inverseTransformPoint(element, point));
+  // Keep the unedited nodes fixed in world space when the local bounds shift.
+  const center = elementCenter(element);
+  const projected = transformPoint(center, element.transform, previous);
+  moveElement(element, projected.x - center.x, projected.y - center.y);
+}
+
+function moveLocalNode(element, nodeId, point) {
   if (element.type === "stroke") {
     const index = Number(nodeId.slice("point-".length));
     element.points[index] = { ...element.points[index], x: point.x, y: point.y };
@@ -610,4 +584,4 @@ function eraseStrokeAt(stroke, point, radius) {
     ? { elements: runs.map(run => ({ ...stroke, points: run })), changed: true }
     : { elements: [stroke], changed: false };
 }
-export { getEditableNodes, moveEditableNode, elementContainsFillPoint, pointInPolygon, getSnappedPoint, trimLineAt, eraseStrokeAt, bakeElementTransform, getElementBounds };
+export { getEditableNodes, moveEditableNode, elementContainsFillPoint, pointInPolygon, getSnappedPoint, trimLineAt, eraseStrokeAt, bakeStrokeTransform, getElementBounds };

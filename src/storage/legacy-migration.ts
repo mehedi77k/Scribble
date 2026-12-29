@@ -149,7 +149,7 @@ export async function migrateLegacyWorkspace(): Promise<MigrationResult> {
         const id = key.slice("scribble-removed:".length);
         const removedAt = Number(localStorage.getItem(key));
         const note = await libraryDb.notes.get(id);
-        if (!liveIds.has(id) && note && !note.trashedAt && removedAt >= note.updatedAt) {
+        if (!liveIds.has(id) && note && !note.sessionId && !note.trashedAt && removedAt >= note.updatedAt) {
           await libraryDb.notes.update(id, { trashedAt: removedAt, updatedAt: removedAt,
             document: { ...note.document, trashedAt: removedAt, updatedAt: removedAt } });
         }
@@ -159,8 +159,11 @@ export async function migrateLegacyWorkspace(): Promise<MigrationResult> {
   }
   if (!parsed.length) return { notesImported: 0, notesUpdated: 0, assetsImported: 0 };
 
+  // Older builds mirrored temporary notes without their session IDs. Never
+  // import those mirrors as permanent notes or revive a deleted note.
+  const existing = await libraryDb.notes.bulkGet(parsed.map(row => typeof row?.id === "string" ? row.id : ""));
   const deleted = await libraryDb.meta.bulkGet(parsed.map(row => "deleted:" + row?.id));
-  const notes = parsed.filter((_, i) => !deleted[i]).map((entry, index) => {
+  const notes = parsed.filter((_, i) => !existing[i]?.sessionId && !deleted[i]).map((entry, index) => {
     const result = LegacyNoteSchema.safeParse(entry);
     if (!result.success) {
       throw new Error(`Legacy note ${index + 1} is invalid; the original browser data was left unchanged.`);
@@ -174,7 +177,7 @@ export async function migrateLegacyWorkspace(): Promise<MigrationResult> {
     !previousNotes[index] || (!previousNotes[index]?.trashedAt && record.sourceUpdatedAt > previousNotes[index]!.sourceUpdatedAt),
   );
 
-  const referencedMedia = new Set(notes.flatMap(note => [...collectMediaIds(note)]));
+  const referencedMedia = new Set(changedRecords.flatMap(record => [...collectMediaIds(record.document)]));
   const assetRecords: AssetRecord[] = [];
   for (const mediaId of referencedMedia) {
     if (await libraryDb.assets.get(mediaId)) continue;
@@ -207,7 +210,7 @@ export async function migrateLegacyWorkspace(): Promise<MigrationResult> {
     async () => {
       for (const record of changedRecords) {
         const current = await libraryDb.notes.get(record.id);
-        if (await libraryDb.meta.get("deleted:" + record.id) || current?.trashedAt || (current && current.sourceUpdatedAt > record.sourceUpdatedAt)) {
+        if (await libraryDb.meta.get("deleted:" + record.id) || current?.sessionId || current?.trashedAt || (current && current.sourceUpdatedAt > record.sourceUpdatedAt)) {
           throw new Error("Library changed during import. Reload to refresh.");
         }
       }
@@ -219,8 +222,9 @@ export async function migrateLegacyWorkspace(): Promise<MigrationResult> {
       await libraryDb.pages.bulkPut(pageRows);
       await libraryDb.objects.bulkPut(objectRows);
       await libraryDb.assets.bulkPut(assetRecords);
-      for (const note of notes) {
-        for (const assetId of collectMediaIds(note)) {
+      for (const note of changedRecords) {
+        await libraryDb.assetLinks.filter(link => link.ownerId === note.id).delete();
+        for (const assetId of collectMediaIds(note.document)) {
           await libraryDb.assetLinks.put({ ownerType: "note", ownerId: note.id, assetId });
         }
       }

@@ -62,6 +62,15 @@ describe("restricted graph construction", () => {
       yMax: 1,
     }, { x: 0, y: 0 }, "#000000")).toThrow(/ranges must be finite/i);
   });
+
+  it.each(["x!", "integral(x,0,1)", "sum(x,1,10)", "(".repeat(10) + "x" + "+1%)".repeat(10)])(
+    "keeps calculator-only and oversized expressions out of graphs: %s", expression => {
+      expect(() => createGraphElement({
+        type: "cartesian", expression, secondExpression: "",
+        domainMin: -1, domainMax: 1, yMin: -1, yMax: 1,
+      }, { x: 0, y: 0 }, "#000000")).toThrow(/supported math functions/i);
+    },
+  );
 });
 
 it("keeps pole branches separate and scales manual points",()=>{
