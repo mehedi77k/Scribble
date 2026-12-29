@@ -1,8 +1,8 @@
 @echo off
 cd /d "%~dp0"
-if not exist "node_modules" (
+if not exist "node_modules\.bin\vite.cmd" (
   echo Installing dependencies for the first run...
-  call npm install
+  call npm install --include=dev
   if errorlevel 1 (
     echo Dependency installation failed.
     pause
